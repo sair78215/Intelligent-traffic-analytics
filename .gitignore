@@ -1,0 +1,10 @@
+venv/
+__pycache__/
+*.pyc
+*.mp4
+*.avi
+*.pt
+*.db
+*.sqlite3
+.env
+yolov8s_openvino_model/

@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Intelligent Traffic Analytics Dashboard</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; padding: 20px; }
+    h1, h2, h3 { margin-top: 0; color: #38bdf8; }
+    .container { max-width: 1100px; margin: auto; }
+    .card { background: #1e293b; border-radius: 10px; padding: 22px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+
+    /* Landing / Info Page */
+    .hero { text-align: center; padding: 44px 20px; }
+    .hero h2 { font-size: 32px; color: #f8fafc; margin-bottom: 12px; }
+    .hero p { font-size: 15px; color: #cbd5e1; max-width: 760px; margin: 0 auto 24px; line-height: 1.6; }
+    .hero-btns button { padding: 12px 26px; font-size: 15px; margin: 6px; }
+    .pill-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 18px; }
+    .pill { background: #0f172a; border: 1px solid #334155; color: #38bdf8; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+    .pill:hover, .pill.active { background: #0284c7; color: #fff; border-color: #38bdf8; }
+    .tech-info-box { max-width: 720px; margin: 0 auto 20px; background: #0f172a; border: 1px solid #38bdf8; border-radius: 8px; padding: 14px 18px; text-align: left; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+    .tech-info-box b { color: #38bdf8; }
+
+    /* Showcase Section */
+    .showcase-heading { text-align: center; font-size: 28px; font-weight: 800; color: #f8fafc; letter-spacing: 0.5px; text-transform: uppercase; max-width: 700px; margin: 0 auto 28px; line-height: 1.25; }
+    .showcase-split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 28px; align-items: center; margin-bottom: 28px; }
+    @media (max-width: 820px) { .showcase-split { grid-template-columns: 1fr; } }
+    .showcase-copy p { font-size: 14.5px; color: #cbd5e1; line-height: 1.7; margin: 0 0 14px; }
+    .preview-panel { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 18px; }
+    .preview-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; gap: 10px; }
+    .preview-top h3 { margin: 0 0 4px; font-size: 16px; color: #f8fafc; }
+    .preview-top span { font-size: 11px; color: #94a3b8; }
+    .preview-btn { background: #1e293b; border: 1px solid #475569; color: #e2e8f0; font-size: 11px; padding: 6px 10px; border-radius: 6px; white-space: nowrap; }
+    .preview-body { display: grid; grid-template-columns: 1.1fr 1fr; gap: 12px; }
+    @media (max-width: 560px) { .preview-body { grid-template-columns: 1fr; } }
+    .mini-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .mini-stat { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px; }
+    .mini-stat .m-label { font-size: 10px; color: #94a3b8; margin-bottom: 4px; }
+    .mini-stat .m-val { font-size: 16px; font-weight: bold; color: #38bdf8; }
+    .chart-box { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; justify-content: space-between; }
+    .chart-title { font-size: 11px; font-weight: bold; color: #f8fafc; margin-bottom: 6px; }
+    .chart-pill { margin-top: 8px; text-align: center; font-size: 11px; color: #38bdf8; border: 1px solid #334155; border-radius: 16px; padding: 5px; background: #0f172a; }
+
+    .showcase-divider { border: none; border-top: 1px solid #334155; margin: 24px 0; }
+    .check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 22px; }
+    .check-item { display: flex; gap: 14px; align-items: flex-start; }
+    .check-icon { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #38bdf8; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: bold; }
+    .check-item h3 { font-size: 17px; color: #f8fafc; margin: 0 0 6px; }
+    .check-item p { font-size: 13px; color: #94a3b8; line-height: 1.55; margin: 0; }
+
+    .steps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 12px; }
+    .step-box { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 14px; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+    .step-num { display: inline-block; background: #0284c7; color: #fff; font-weight: bold; border-radius: 50%; width: 24px; height: 24px; text-align: center; line-height: 24px; margin-right: 8px; }
+    .footer-note { text-align: center; font-size: 12px; color: #64748b; margin-top: 10px; padding-bottom: 10px; }
+
+    /* Auth Card */
+    .auth-card { max-width: 440px; margin: 40px auto; }
+    .auth-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .auth-tabs button { flex: 1; background: #0f172a; color: #94a3b8; border: 1px solid #334155; }
+    .auth-tabs button.active { background: #0284c7; color: #fff; border-color: #0284c7; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 13px; color: #cbd5e1; margin-bottom: 5px; }
+    .pw-wrap { position: relative; }
+    .pw-wrap input { width: 100%; padding-right: 60px; }
+    .pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; color: #38bdf8; border: none; font-size: 12px; padding: 4px 8px; margin: 0; cursor: pointer; }
+    .back-link { display: inline-block; margin-bottom: 12px; font-size: 13px; color: #38bdf8; cursor: pointer; background: none; border: none; padding: 0; }
+    .back-link:hover { text-decoration: underline; background: none; }
+
+    input, select, button { padding: 10px; margin: 4px 4px 4px 0; border-radius: 6px; border: 1px solid #334155; font-size: 14px; }
+    input, select { background: #0f172a; color: #fff; }
+    .auth-card input, .auth-card select, .auth-card .submit-btn { width: 100%; margin: 0; }
+    button { background: #0284c7; color: #fff; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { background: #0369a1; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    button.danger { background: #dc2626; }
+    button.danger:hover { background: #b91c1c; }
+    button.secondary { background: #475569; }
+    .hidden { display: none; }
+    .msg-box { padding: 10px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
+    .msg-error { background: #7f1d1d; color: #fecaca; border: 1px solid #dc2626; }
+    .msg-success { background: #14532d; color: #bbf7d0; border: 1px solid #16a34a; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-top: 12px; }
+    .stat { background: #0f172a; padding: 14px; border-radius: 8px; text-align: center; border: 1px solid #334155; }
+    .stat .val { font-size: 24px; font-weight: bold; color: #38bdf8; }
+    .alert-item { background: #7f1d1d; color: #fecaca; padding: 8px 12px; border-radius: 6px; margin-bottom: 6px; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { border: 1px solid #334155; padding: 8px; text-align: left; }
+    th { background: #0f172a; color: #38bdf8; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+    .tabs button { margin-right: 6px; margin-bottom: 6px; }
+    .badge { padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; background: #0369a1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <h1>Intelligent Traffic Analytics System</h1>
+      <div id="userInfo" class="hidden">
+        <span id="welcomeText"></span>
+        <button class="secondary" onclick="logoutUser()">Logout</button>
+      </div>
+    </div>
+
+    <!-- LANDING / WEBSITE INFO SECTION -->
+    <div id="landingSection">
+      <div class="card hero">
+        <div class="pill-row">
+          <button type="button" class="pill" onclick="showTechInfo('yolo', this)">YOLOv8 + ByteTrack</button>
+          <button type="button" class="pill" onclick="showTechInfo('ocr', this)">EasyOCR ANPR</button>
+          <button type="button" class="pill" onclick="showTechInfo('fastapi', this)">FastAPI Backend</button>
+          <button type="button" class="pill" onclick="showTechInfo('sqlite', this)">SQLite Analytics</button>
+        </div>
+        <div id="techInfoBox" class="tech-info-box hidden"></div>
+
+        <h2>AI-Powered Real-Time Traffic Monitoring</h2>
+        <p>
+          An end-to-end computer vision platform for analyzing road surveillance footage. Automatically detect and track vehicles,
+          estimate speeds in km/h, enhance low-light night footage, read number plates, flag abnormal driving behavior,
+          and issue automated overspeeding E-Challans with downloadable video and CSV reports.
+        </p>
+        <div class="hero-btns">
+          <button onclick="openAuth('login')">Sign In</button>
+          <button class="secondary" onclick="openAuth('register')">Create Account</button>
+        </div>
+      </div>
+
+      <!-- SHOWCASE SECTION -->
+      <div class="card">
+        <h2 class="showcase-heading">What Can You Learn With Intelligent Traffic Analytics?</h2>
+        <div class="showcase-split">
+          <div class="showcase-copy">
+            <p>
+              Our AI Traffic Analytics engine analyzes any uploaded road surveillance video to measure vehicle counts,
+              directional flow (IN/OUT), average speeds, and congestion patterns—all in a single automated run without manual counting.
+            </p>
+            <p>
+              Each analysis report breaks road intelligence down into key areas: vehicle classification and volume trends,
+              speed and overspeeding E-Challan enforcement, EasyOCR number plate recognition, duplicate plate detection,
+              and abnormal driving alerts including sudden braking, swerving, wrong-way movement, and zig-zag weaving.
+            </p>
+          </div>
+          <div class="preview-panel">
+            <div class="preview-top">
+              <div>
+                <h3>Traffic Overview</h3>
+                <span>Sample automated surveillance summary report</span>
+              </div>
+              <div class="preview-btn">&#8595; Full CSV Report</div>
+            </div>
+            <div class="preview-body">
+              <div class="mini-stats">
+                <div class="mini-stat"><div class="m-label">Total Vehicles</div><div class="m-val">1,284</div></div>
+                <div class="mini-stat"><div class="m-label">Avg Speed</div><div class="m-val">48.6 km/h</div></div>
+                <div class="mini-stat"><div class="m-label">IN / OUT Flow</div><div class="m-val">692 / 592</div></div>
+                <div class="mini-stat"><div class="m-label">Plates Read</div><div class="m-val">314</div></div>
+                <div class="mini-stat"><div class="m-label">Congestion</div><div class="m-val">MOD</div></div>
+                <div class="mini-stat"><div class="m-label">E-Challans</div><div class="m-val">Rs. 14K</div></div>
+              </div>
+              <div class="chart-box">
+                <div class="chart-title">Vehicle Flow Trend</div>
+                <svg viewBox="0 0 220 90" width="100%" height="90" aria-label="Traffic flow trend chart">
+                  <defs>
+                    <linearGradient id="flowGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.4" />
+                      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M0,62 L32,54 L64,40 L96,46 L128,26 L160,34 L192,18 L220,24 L220,90 L0,90 Z" fill="url(#flowGrad)" />
+                  <polyline points="0,62 32,54 64,40 96,46 128,26 160,34 192,18 220,24" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <div class="chart-pill">View live dashboard data</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <hr class="showcase-divider" />
+
+        <div class="check-grid">
+          <div class="check-item">
+            <div class="check-icon">&#10003;</div>
+            <div>
+              <h3>Vehicle Volume &amp; Flow Trends</h3>
+              <p><b>Total counts</b> track every Car, Motorcycle, Bicycle, Bus, and Truck with unique ByteTrack IDs and accurate IN/OUT crossing totals.</p>
+            </div>
+          </div>
+          <div class="check-item">
+            <div class="check-icon">&#10003;</div>
+            <div>
+              <h3>Speed, Violations &amp; Alerts</h3>
+              <p><b>Real-time safety checks</b> estimate vehicle speed, flag sudden stops, swerving, wrong-way driving, and issue E-Challans automatically.</p>
+            </div>
+          </div>
+          <div class="check-item">
+            <div class="check-icon">&#10003;</div>
+            <div>
+              <h3>Plate Recognition &amp; Night Mode</h3>
+              <p><b>EasyOCR ANPR</b> captures visible registration plates, detects duplicate plates, and uses CLAHE enhancement for clear night-time analysis.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Automated E-Challan Fine Structure (Overspeeding &gt; 60 km/h)</h2>
+        <table>
+          <thead>
+            <tr><th>Vehicle Category</th><th>Speed Limit</th><th>Fine Amount (INR)</th><th>Trigger Condition</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Car</td><td>60.0 km/h</td><td>Rs. 1,000</td><td>Speed &gt; 60 km/h &amp; plate visible</td></tr>
+            <tr><td>Motorcycle / Bicycle</td><td>60.0 km/h</td><td>Rs. 1,000</td><td>Speed &gt; 60 km/h &amp; plate visible</td></tr>
+            <tr><td>Bus</td><td>60.0 km/h</td><td>Rs. 2,000</td><td>Speed &gt; 60 km/h &amp; plate visible</td></tr>
+            <tr><td>Truck</td><td>60.0 km/h</td><td>Rs. 2,000</td><td>Speed &gt; 60 km/h &amp; plate visible</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>How to Use</h2>
+        <div class="steps-grid">
+          <div class="step-box"><span class="step-num">1</span><b>Sign In or Register</b> as a User or Admin account.</div>
+          <div class="step-box"><span class="step-num">2</span><b>Upload a Traffic Video</b> (MP4, AVI, MOV) from your device.</div>
+          <div class="step-box"><span class="step-num">3</span><b>Review AI Results</b> including counts, alerts, plates, and fines.</div>
+          <div class="step-box"><span class="step-num">4</span><b>Download Reports</b> (annotated video and CSV summary).</div>
+        </div>
+      </div>
+
+      <p class="footer-note">Intelligent Traffic Analytics System &bull; FastAPI &bull; YOLOv8 &bull; ByteTrack &bull; EasyOCR &bull; SQLite</p>
+    </div>
+
+    <!-- AUTH SECTION -->
+    <div id="authSection" class="card auth-card hidden">
+      <button class="back-link" onclick="showLanding()">&larr; Back to Home</button>
+      <div class="auth-tabs">
+        <button id="tabLogin" class="active" onclick="switchAuthTab('login')">Sign In</button>
+        <button id="tabRegister" onclick="switchAuthTab('register')">Create Account</button>
+      </div>
+
+      <div id="authMsg" class="msg-box hidden"></div>
+
+      <div class="field">
+        <label for="loginUser">Username</label>
+        <input type="text" id="loginUser" placeholder="Enter username (min 3 chars)" />
+      </div>
+
+      <div class="field">
+        <label for="loginPass">Password</label>
+        <div class="pw-wrap">
+          <input type="password" id="loginPass" placeholder="Enter password (min 4 chars)" />
+          <button type="button" class="pw-toggle" onclick="togglePassword()" id="pwToggleBtn">Show</button>
+        </div>
+      </div>
+
+      <div class="field hidden" id="roleField">
+        <label for="loginRole">Account Role</label>
+        <select id="loginRole">
+          <option value="user">User (Upload &amp; View Reports)</option>
+          <option value="admin">Admin (Full Analytics &amp; User Management)</option>
+        </select>
+      </div>
+
+      <button id="authSubmitBtn" class="submit-btn" onclick="submitAuth()">Sign In</button>
+      <p style="font-size:12px;color:#94a3b8;margin:12px 0 0;text-align:center;">Default admin: <b>admin</b> / <b>admin123</b></p>
+    </div>
+
+    <!-- MAIN DASHBOARD -->
+    <div id="dashboardSection" class="hidden">
+      <div class="card">
+        <h2>Upload Traffic Video</h2>
+        <input type="file" id="videoFile" accept="video/*" />
+        <button id="analyzeBtn" onclick="uploadVideo()">Analyze Video</button>
+        <span id="uploadStatus" style="margin-left:10px;color:#fbbf24;"></span>
+      </div>
+
+      <div id="resultsSection" class="hidden">
+        <div class="card">
+          <h2>Detection Summary</h2>
+          <div class="grid" id="summaryGrid"></div>
+          <div style="margin-top:15px;">
+            <a href="/download" target="_blank"><button>Download Annotated Video</button></a>
+            <a href="/download-report" target="_blank"><button class="secondary">Download CSV Report</button></a>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Alerts &amp; Abnormal Behavior</h2>
+          <div id="alertsBox"><p style="color:#94a3b8;">No alerts detected.</p></div>
+        </div>
+
+        <div class="card">
+          <h2>E-Challan Fines Issued (Section 183)</h2>
+          <table>
+            <thead>
+              <tr><th>Track ID</th><th>Vehicle</th><th>Plate</th><th>Speed</th><th>Limit</th><th>Fine (INR)</th></tr>
+            </thead>
+            <tbody id="finesBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h2>Detected Number Plates</h2>
+          <table>
+            <thead><tr><th>Track ID</th><th>Plate Number</th></tr></thead>
+            <tbody id="platesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ADMIN PANEL -->
+      <div id="adminSection" class="card hidden">
+        <h2>Admin Panel</h2>
+        <div class="tabs">
+          <button onclick="loadAdminAnalytics()">Analytics</button>
+          <button onclick="loadAdminUsers()">Users</button>
+          <button onclick="loadAdminLogs()">Logs</button>
+          <button onclick="loadAdminFines()">All Fines</button>
+          <a href="/admin/export-history" target="_blank"><button class="secondary">Export History CSV</button></a>
+        </div>
+        <div id="adminContent" style="margin-top:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let authMode = "login";
+
+    const techDetails = {
+      yolo: "<b>YOLOv8 + ByteTrack:</b> Detects Cars, Motorcycles, Bicycles, Buses, and Trucks in every processed frame and assigns unique Track IDs to count IN/OUT crossings and estimate speed.",
+      ocr: "<b>EasyOCR ANPR:</b> Crops vehicles that exceed the speed limit and extracts alphanumeric number plates automatically, checking for duplicate plates in the same video.",
+      fastapi: "<b>FastAPI Backend:</b> Handles user login/registration, video uploads (/detect), E-Challan generation, annotated MP4 downloads, and admin API endpoints.",
+      sqlite: "<b>SQLite Analytics:</b> Stores all users, detection logs, alerts, and E-Challan fines in users.db so admins can view analytics and export historical CSV reports."
+    };
+
+    function showTechInfo(key, btn) {
+      const box = document.getElementById("techInfoBox");
+      const wasActive = btn.classList.contains("active");
+      document.querySelectorAll(".pill").forEach(p => p.classList.remove("active"));
+      if (wasActive) { box.classList.add("hidden"); return; }
+      btn.classList.add("active");
+      box.innerHTML = techDetails[key];
+      box.classList.remove("hidden");
+    }
+
+    function showLanding() {
+      document.getElementById("landingSection").classList.remove("hidden");
+      document.getElementById("authSection").classList.add("hidden");
+      clearAuthMsg();
+    }
+
+    function openAuth(mode) {
+      document.getElementById("landingSection").classList.add("hidden");
+      document.getElementById("authSection").classList.remove("hidden");
+      switchAuthTab(mode);
+    }
+
+    function switchAuthTab(mode) {
+      authMode = mode;
+      document.getElementById("tabLogin").classList.toggle("active", mode === "login");
+      document.getElementById("tabRegister").classList.toggle("active", mode === "register");
+      document.getElementById("roleField").classList.toggle("hidden", mode === "login");
+      document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Sign In" : "Create Account";
+      clearAuthMsg();
+    }
+
+    function togglePassword() {
+      const input = document.getElementById("loginPass");
+      const btn = document.getElementById("pwToggleBtn");
+      if (input.type === "password") { input.type = "text"; btn.textContent = "Hide"; }
+      else { input.type = "password"; btn.textContent = "Show"; }
+    }
+
+    function showAuthMsg(text, type) {
+      const box = document.getElementById("authMsg");
+      box.textContent = text;
+      box.className = "msg-box " + (type === "success" ? "msg-success" : "msg-error");
+    }
+
+    function clearAuthMsg() { document.getElementById("authMsg").className = "msg-box hidden"; }
+    function submitAuth() { if (authMode === "login") loginUser(); else registerUser(); }
+
+    function showDashboard(username, role) {
+      document.getElementById("landingSection").classList.add("hidden");
+      document.getElementById("authSection").classList.add("hidden");
+      document.getElementById("dashboardSection").classList.remove("hidden");
+      document.getElementById("userInfo").classList.remove("hidden");
+      document.getElementById("welcomeText").innerHTML = "Logged in as <b>" + username + "</b> <span class='badge'>" + role.toUpperCase() + "</span> ";
+      if (role === "admin") { document.getElementById("adminSection").classList.remove("hidden"); loadAdminAnalytics(); }
+      else { document.getElementById("adminSection").classList.add("hidden"); }
+    }
+
+    async function loginUser() {
+      const username = document.getElementById("loginUser").value.trim();
+      const password = document.getElementById("loginPass").value;
+      if (!username || !password) return showAuthMsg("Please enter both username and password.", "error");
+      const fd = new FormData(); fd.append("username", username); fd.append("password", password);
+      try {
+        const res = await fetch("/login", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) return showAuthMsg(data.detail || "Login failed.", "error");
+        localStorage.setItem("username", data.username);
+        localStorage.setItem("role", data.role);
+        showDashboard(data.username, data.role);
+      } catch (e) { showAuthMsg("Server error: " + e.message, "error"); }
+    }
+
+    async function registerUser() {
+      const username = document.getElementById("loginUser").value.trim();
+      const password = document.getElementById("loginPass").value;
+      const role = document.getElementById("loginRole").value;
+      if (username.length < 3 || password.length < 4) return showAuthMsg("Username min 3 chars, password min 4 chars.", "error");
+      const fd = new FormData(); fd.append("username", username); fd.append("password", password); fd.append("role", role);
+      try {
+        const res = await fetch("/register", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) return showAuthMsg(data.detail || "Registration failed.", "error");
+        showAuthMsg(data.message + " You can now sign in.", "success");
+        switchAuthTab("login");
+      } catch (e) { showAuthMsg("Server error: " + e.message, "error"); }
+    }
+
+    function logoutUser() { localStorage.removeItem("username"); localStorage.removeItem("role"); location.reload(); }
+
+    async function uploadVideo() {
+      const fileInput = document.getElementById("videoFile");
+      if (!fileInput.files.length) return alert("Please select a video file.");
+      const status = document.getElementById("uploadStatus");
+      const btn = document.getElementById("analyzeBtn");
+      btn.disabled = true; btn.textContent = "Analyzing..."; status.textContent = "Processing video... please wait.";
+      const fd = new FormData(); fd.append("file", fileInput.files[0]); fd.append("username", localStorage.getItem("username") || "guest");
+      try {
+        const res = await fetch("/detect", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) { status.textContent = ""; return alert(data.detail || "Error processing video."); }
+        status.textContent = "Done!"; renderResults(data);
+      } catch (e) { status.textContent = ""; alert("Error: " + e.message); }
+      finally { btn.disabled = false; btn.textContent = "Analyze Video"; }
+    }
+
+    function renderResults(d) {
+      document.getElementById("resultsSection").classList.remove("hidden");
+      const det = d.total_detections;
+      document.getElementById("summaryGrid").innerHTML =
+        `<div class="stat"><div>Cars</div><div class="val">${det.Car}</div></div>` +
+        `<div class="stat"><div>Bikes/Cycles</div><div class="val">${det.Motorcycle}</div></div>` +
+        `<div class="stat"><div>Buses</div><div class="val">${det.Bus}</div></div>` +
+        `<div class="stat"><div>Trucks</div><div class="val">${det.Truck}</div></div>` +
+        `<div class="stat"><div>Avg Speed</div><div class="val">${d.avg_speed_kmh} km/h</div></div>` +
+        `<div class="stat"><div>IN / OUT</div><div class="val">${d.entries} / ${d.exits}</div></div>` +
+        `<div class="stat"><div>Congestion</div><div class="val">${d.congestion_level}</div></div>` +
+        `<div class="stat"><div>Lighting</div><div class="val">${d.lighting_mode}</div></div>` +
+        `<div class="stat"><div>Total Fines</div><div class="val">Rs.${d.total_fine_amount}</div></div>`;
+      const ab = document.getElementById("alertsBox");
+      ab.innerHTML = d.alerts.length ? d.alerts.map(a => `<div class="alert-item"><b>${a.type}:</b> ${a.message}</div>`).join("") : "<p style='color:#94a3b8;'>No alerts detected.</p>";
+      const fb = document.getElementById("finesBody");
+      fb.innerHTML = d.fines.length ? d.fines.map(f => `<tr><td>${f.track_id}</td><td>${f.vehicle_type}</td><td>${f.plate}</td><td>${f.speed_kmh} km/h</td><td>${f.speed_limit} km/h</td><td>Rs.${f.fine_amount}</td></tr>`).join("") : "<tr><td colspan='6'>No fines issued.</td></tr>";
+      const pb = document.getElementById("platesBody");
+      const keys = Object.keys(d.detected_plates);
+      pb.innerHTML = keys.length ? keys.map(k => `<tr><td>${k}</td><td>${d.detected_plates[k]}</td></tr>`).join("") : "<tr><td colspan='2'>No plates detected.</td></tr>";
+    }
+
+    async function loadAdminAnalytics() {
+      const a = await (await fetch("/admin/analytics")).json();
+      document.getElementById("adminContent").innerHTML = `<div class="grid">
+        <div class="stat"><div>Total Videos</div><div class="val">${a.total_videos}</div></div>
+        <div class="stat"><div>Total Vehicles</div><div class="val">${a.total_vehicles}</div></div>
+        <div class="stat"><div>Avg Speed</div><div class="val">${a.avg_speed_overall} km/h</div></div>
+        <div class="stat"><div>Total Alerts</div><div class="val">${a.total_alerts}</div></div>
+        <div class="stat"><div>Total Fines</div><div class="val">Rs.${a.total_fines}</div></div>
+        <div class="stat"><div>Top Class</div><div class="val">${a.top_vehicle_class}</div></div>
+      </div>`;
+    }
+
+    async function loadAdminUsers() {
+      const data = await (await fetch("/admin/users")).json();
+      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>S.No</th><th>Username</th><th>Role</th><th>Created</th><th>Action</th></tr></thead><tbody>${data.users.map(u => `<tr><td>${u.serial_no}</td><td>${u.username}</td><td>${u.role}</td><td>${u.created_at}</td><td>${u.username === 'admin' ? '-' : `<button class='danger' onclick='deleteUser(${u.id})'>Delete</button>`}</td></tr>`).join("")}</tbody></table>`;
+    }
+
+    async function deleteUser(id) { if (!confirm("Delete this user and their logs?")) return; await fetch("/admin/users/" + id, { method: "DELETE" }); loadAdminUsers(); }
+
+    async function loadAdminLogs() {
+      const data = await (await fetch("/admin/logs")).json();
+      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>User</th><th>File</th><th>Cars</th><th>Bikes</th><th>Buses</th><th>Trucks</th><th>Avg Spd</th><th>Congestion</th><th>Fines</th><th>Date</th></tr></thead><tbody>${data.logs.map(l => `<tr><td>${l.username}</td><td>${l.filename}</td><td>${l.cars}</td><td>${l.motorcycles}</td><td>${l.buses}</td><td>${l.trucks}</td><td>${l.avg_speed}</td><td>${l.congestion_level}</td><td>Rs.${l.total_fines}</td><td>${l.created_at}</td></tr>`).join("")}</tbody></table>`;
+    }
+
+    async function loadAdminFines() {
+      const data = await (await fetch("/admin/fines")).json();
+      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>Plate</th><th>Type</th><th>Speed</th><th>Limit</th><th>Fine</th><th>Status</th><th>Date</th></tr></thead><tbody>${data.fines.map(f => `<tr><td>${f.plate}</td><td>${f.vehicle_type}</td><td>${f.speed_kmh}</td><td>${f.speed_limit}</td><td>Rs.${f.fine_amount}</td><td>${f.status}</td><td>${f.created_at}</td></tr>`).join("")}</tbody></table>`;
+    }
+
+    const savedUser = localStorage.getItem("username");
+    const savedRole = localStorage.getItem("role");
+    if (savedUser && savedRole) showDashboard(savedUser, savedRole);
+  </script>
+</body>
+</html>
