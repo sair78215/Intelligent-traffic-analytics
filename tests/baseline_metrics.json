@@ -1,0 +1,180 @@
+{
+  "captured_at": "2026-12-26 14:45:38",
+  "phase": "phase-0-baseline",
+  "git_commit": "4c1cc0d",
+  "db_logs": [
+    {
+      "id": 1,
+      "username": "divya",
+      "filename": "WhatsApp Video 2026-12-23 at 9.06.50 PM.mp4",
+      "cars": 56,
+      "motorcycles": 23,
+      "buses": 7,
+      "trucks": 24,
+      "avg_speed": 44.9,
+      "entries": 6,
+      "exits": 2,
+      "congestion_level": "HIGH",
+      "lighting_mode": "DAY",
+      "duplicate_count": 0,
+      "plate_count": 0,
+      "total_fines": 0,
+      "alert_count": 63,
+      "alert_breakdown": {
+        "OVERSPEED": 32,
+        "RAPID ACCELERATION": 25,
+        "WRONG-WAY DRIVING": 4,
+        "ABNORMAL MOVEMENT": 1,
+        "CONGESTION": 1
+      },
+      "created_at": "2026-12-23 21:51:33"
+    },
+    {
+      "id": 2,
+      "username": "divya",
+      "filename": "WhatsApp Video 2026-12-23 at 9.06.50 PM.mp4",
+      "cars": 56,
+      "motorcycles": 23,
+      "buses": 7,
+      "trucks": 24,
+      "avg_speed": 45.0,
+      "entries": 6,
+      "exits": 2,
+      "congestion_level": "HIGH",
+      "lighting_mode": "DAY",
+      "duplicate_count": 0,
+      "plate_count": 0,
+      "total_fines": 0,
+      "alert_count": 62,
+      "alert_breakdown": {
+        "OVERSPEED": 31,
+        "RAPID ACCELERATION": 25,
+        "WRONG-WAY DRIVING": 4,
+        "ABNORMAL MOVEMENT": 1,
+        "CONGESTION": 1
+      },
+      "created_at": "2026-12-24 11:50:39"
+    },
+    {
+      "id": 3,
+      "username": "admin",
+      "filename": "WhatsApp Video 2026-12-23 at 9.06.50 PM.mp4",
+      "cars": 56,
+      "motorcycles": 23,
+      "buses": 7,
+      "trucks": 24,
+      "avg_speed": 45.0,
+      "entries": 6,
+      "exits": 2,
+      "congestion_level": "HIGH",
+      "lighting_mode": "DAY",
+      "duplicate_count": 0,
+      "plate_count": 0,
+      "total_fines": 0,
+      "alert_count": 62,
+      "alert_breakdown": {
+        "OVERSPEED": 31,
+        "RAPID ACCELERATION": 25,
+        "WRONG-WAY DRIVING": 4,
+        "ABNORMAL MOVEMENT": 1,
+        "CONGESTION": 1
+      },
+      "created_at": "2026-12-25 15:16:09"
+    },
+    {
+      "id": 4,
+      "username": "admin",
+      "filename": "WhatsApp Video 2026-12-23 at 9.06.50 PM.mp4",
+      "cars": 57,
+      "motorcycles": 21,
+      "buses": 7,
+      "trucks": 23,
+      "avg_speed": 45.7,
+      "entries": 6,
+      "exits": 2,
+      "congestion_level": "HIGH",
+      "lighting_mode": "DAY",
+      "duplicate_count": 0,
+      "plate_count": 0,
+      "total_fines": 0,
+      "alert_count": 63,
+      "alert_breakdown": {
+        "OVERSPEED": 32,
+        "RAPID ACCELERATION": 25,
+        "WRONG-WAY DRIVING": 4,
+        "ABNORMAL MOVEMENT": 1,
+        "CONGESTION": 1
+      },
+      "created_at": "2026-12-25 15:17:46"
+    }
+  ],
+  "latest_csv": {
+    "metrics": {
+      "Video File": "WhatsApp Video 2026-12-23 at 9.06.50 PM.mp4",
+      "Analyzed By": "admin",
+      "Frames Processed": "275",
+      "Cars": "57",
+      "Motorcycles/Bicycles": "21",
+      "Buses": "7",
+      "Trucks": "23",
+      "Entries (IN)": "6",
+      "Exits (OUT)": "2",
+      "Avg Speed (km/h)": "45.7",
+      "Congestion Level": "HIGH",
+      "Lighting Mode": "DAY",
+      "Duplicates": "0",
+      "Total Fines Issued (INR)": "0"
+    },
+    "fines_rows": 0,
+    "plates_rows": 0,
+    "alerts_rows": 63,
+    "alert_breakdown": {
+      "OVERSPEED": 32,
+      "RAPID ACCELERATION": 25,
+      "WRONG-WAY DRIVING": 4,
+      "ABNORMAL MOVEMENT": 1,
+      "CONGESTION": 1
+    },
+    "max_track_id_in_alerts": 1460,
+    "class_flicker_ids_in_alerts": {
+      "740": [
+        "Car",
+        "Truck"
+      ],
+      "1081": [
+        "Car",
+        "Truck"
+      ],
+      "1357": [
+        "Car",
+        "Truck"
+      ],
+      "1377": [
+        "Bus",
+        "Car"
+      ]
+    }
+  },
+  "videos": {
+    "uploaded_video.mp4": {
+      "bytes": 3723674,
+      "width": 478,
+      "height": 850,
+      "fps": 29.92,
+      "frames": 550,
+      "duration_sec": 18.38,
+      "codec": "h264"
+    },
+    "web_output.mp4": {
+      "bytes": 12756694,
+      "width": 478,
+      "height": 850,
+      "fps": 14.96,
+      "frames": 275,
+      "duration_sec": 18.38,
+      "codec": "FMP4"
+    }
+  },
+  "fines_count": 0,
+  "users_count": 2
+}

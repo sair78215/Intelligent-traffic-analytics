@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "upgrade/v2"]
+  pull_request:
+    branches: ["main", "upgrade/v2"]
+
+jobs:
+  unit-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight CI dependencies (no heavy model weights)
+        run: |
+          python -m pip install --upgrade pip
+          pip install pydantic numpy opencv-python-headless
+
+      - name: Bytecode syntax check across all Python modules
+        run: python -m compileall -q app.py config.py main.py benchmark.py pipeline tests
+
+      - name: Run fast pure-unit tests (pipeline geometry, calibration, alerts, ANPR, config)
+        run: |
+          python - <<'EOF'
+          import json, unittest
+          import numpy as np
+          from config import load_settings
+          from pipeline.alerts import AlertEngine
+          from pipeline.anpr import TopKCropBuffer, compute_sharpness_score, majority_vote_plates, validate_plate
+          from pipeline.calibration import parse_job_config
+          from pipeline.geometry import BEVSpeedEstimator, DirectedGate, compute_congestion, compute_roi_crop_rect, point_in_polygon, remap_box_to_full_frame
+
+          # Config defaults
+          s = load_settings(load_env_file=False)
+          assert s.anpr_mode in ("v2", "legacy")
+          assert s.max_upload_mb >= 1
+
+          # Calibration & geometry
+          cfg = parse_job_config(json.dumps({"roi_polygon": [[0,0],[100,0],[100,100],[0,100]], "speed_limit_kmh": 50}))
+          assert cfg.speed_limit_kmh == 50.0
+          assert point_in_polygon((50, 50), cfg.roi_polygon)
+          x1, y1, x2, y2 = compute_roi_crop_rect(cfg.roi_polygon, 200, 200, pad=5)
+          assert remap_box_to_full_frame([10, 10, 20, 20], x1, y1) == (10, 10, 20, 20)
+
+          # Directed gate
+          g = DirectedGate((0, 50), (100, 50))
+          assert g.check(1, (50, 40), (50, 60)) == "IN"
+          assert g.check(1, (50, 60), (50, 40)) is None
+
+          # BEV speed
+          est = BEVSpeedEstimator(effective_fps=10.0, pixels_per_meter=10.0)
+          for i in range(5):
+              spd, _, _ = est.update(1, (0.0, float(i * 10)))
+          assert 35.0 <= spd <= 37.0
+
+          # Alert debouncing
+          eng = AlertEngine(speed_limit_kmh=60.0, persistence_frames=3, min_track_age=2)
+          for age in range(1, 10):
+              eng.evaluate(1, "Car", age, 0.0, 0.0, 400, 1.0, 1.0, 1.0)
+          assert len(eng.alerts) == 0
+
+          # Congestion
+          assert compute_congestion([(0,0,10,10)], 0.0, 40.0) == "LOW"
+
+          # ANPR validators, sharpness & voting
+          assert validate_plate("MH12AB1234", "IN") == "MH12AB1234"
+          assert validate_plate("ABC1234", "PH") == "ABC1234"
+          assert validate_plate("KA05MN9988", "GENERIC") == "KA05MN9988"
+          sharp = np.zeros((40, 120, 3), dtype=np.uint8)
+          sharp[::4, ::4] = 255
+          buf = TopKCropBuffer(k=2)
+          buf.add(1, sharp, 1, 0.1)
+          assert compute_sharpness_score(sharp) > 0 and len(buf.get(1)) == 1
+          plate, conf = majority_vote_plates([("MH12AB1234", 0.8), ("MH12AB1234", 0.7)])
+          assert plate == "MH12AB1234" and conf > 0.5
+          print("CI pure-unit checks PASSED")
+          EOF
