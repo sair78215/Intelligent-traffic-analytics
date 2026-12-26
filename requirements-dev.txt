@@ -1,0 +1,4 @@
+-r requirements.txt
+httpx2==2.18.1
+# Optional test runner (baseline suite also runs via built-in unittest):
+# pytest

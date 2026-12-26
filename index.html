@@ -253,34 +253,35 @@
         </div>
       </div>
 
-      <div class="field hidden" id="roleField">
-        <label for="loginRole">Account Role</label>
-        <select id="loginRole">
-          <option value="user">User (Upload &amp; View Reports)</option>
-          <option value="admin">Admin (Full Analytics &amp; User Management)</option>
-        </select>
-      </div>
-
       <button id="authSubmitBtn" class="submit-btn" onclick="submitAuth()">Sign In</button>
-      <p style="font-size:12px;color:#94a3b8;margin:12px 0 0;text-align:center;">Default admin: <b>admin</b> / <b>admin123</b></p>
+      <p style="font-size:12px;color:#94a3b8;margin:12px 0 0;text-align:center;">Public registration creates standard User accounts.</p>
     </div>
 
     <!-- MAIN DASHBOARD -->
     <div id="dashboardSection" class="hidden">
       <div class="card">
         <h2>Upload Traffic Video</h2>
-        <input type="file" id="videoFile" accept="video/*" />
+        <input type="file" id="videoFile" accept=".mp4,.avi,.mov,.mkv,video/*" />
         <button id="analyzeBtn" onclick="uploadVideo()">Analyze Video</button>
         <span id="uploadStatus" style="margin-left:10px;color:#fbbf24;"></span>
+        <div id="progressWrap" class="hidden" style="margin-top:12px;">
+          <div style="background:#0f172a;border:1px solid #334155;border-radius:8px;height:18px;overflow:hidden;">
+            <div id="progressBar" style="background:#0284c7;height:100%;width:0%;transition:width 0.3s ease;"></div>
+          </div>
+          <div id="progressText" style="font-size:12px;color:#cbd5e1;margin-top:6px;">Queued (0%)</div>
+        </div>
       </div>
 
       <div id="resultsSection" class="hidden">
         <div class="card">
           <h2>Detection Summary</h2>
           <div class="grid" id="summaryGrid"></div>
+          <div id="videoPreviewWrap" class="hidden" style="margin-top:16px;">
+            <video id="resultVideo" controls style="width:100%;max-height:460px;background:#000;border-radius:8px;border:1px solid #334155;"></video>
+          </div>
           <div style="margin-top:15px;">
-            <a href="/download" target="_blank"><button>Download Annotated Video</button></a>
-            <a href="/download-report" target="_blank"><button class="secondary">Download CSV Report</button></a>
+            <a id="downloadVideoLink" href="/download" target="_blank"><button>Download Annotated Video</button></a>
+            <a id="downloadReportLink" href="/download-report" target="_blank"><button class="secondary">Download CSV Report</button></a>
           </div>
         </div>
 
@@ -320,17 +321,38 @@
         </div>
         <div id="adminContent" style="margin-top:12px;"></div>
       </div>
+
+      <!-- EVIDENCE PREVIEW MODAL -->
+      <div id="evidenceModal" class="hidden" style="position:fixed;inset:0;background:rgba(2,6,23,0.85);z-index:1000;display:none;align-items:center;justify-content:center;padding:20px;">
+        <div class="card" style="max-width:760px;width:100%;max-height:90vh;overflow:auto;margin:0;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;">Violation Evidence Package</h3>
+            <button class="secondary" onclick="closeEvidenceModal()">Close</button>
+          </div>
+          <div id="evidenceBody"></div>
+        </div>
+      </div>
     </div>
   </div>
 
   <script>
     let authMode = "login";
+    let pollTimer = null;
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
 
     const techDetails = {
       yolo: "<b>YOLOv8 + ByteTrack:</b> Detects Cars, Motorcycles, Bicycles, Buses, and Trucks in every processed frame and assigns unique Track IDs to count IN/OUT crossings and estimate speed.",
       ocr: "<b>EasyOCR ANPR:</b> Crops vehicles that exceed the speed limit and extracts alphanumeric number plates automatically, checking for duplicate plates in the same video.",
-      fastapi: "<b>FastAPI Backend:</b> Handles user login/registration, video uploads (/detect), E-Challan generation, annotated MP4 downloads, and admin API endpoints.",
-      sqlite: "<b>SQLite Analytics:</b> Stores all users, detection logs, alerts, and E-Challan fines in users.db so admins can view analytics and export historical CSV reports."
+      fastapi: "<b>FastAPI Backend:</b> Handles authenticated sessions, isolated async video jobs (/api/v1/jobs), E-Challan generation, MP4/CSV downloads, and RBAC-protected admin APIs.",
+      sqlite: "<b>SQLite Analytics:</b> Stores all users, jobs, detection logs, alerts, and E-Challan fines in users.db (WAL mode) so admins can view analytics and export historical CSV reports."
     };
 
     function showTechInfo(key, btn) {
@@ -359,7 +381,6 @@
       authMode = mode;
       document.getElementById("tabLogin").classList.toggle("active", mode === "login");
       document.getElementById("tabRegister").classList.toggle("active", mode === "register");
-      document.getElementById("roleField").classList.toggle("hidden", mode === "login");
       document.getElementById("authSubmitBtn").textContent = mode === "login" ? "Sign In" : "Create Account";
       clearAuthMsg();
     }
@@ -385,7 +406,7 @@
       document.getElementById("authSection").classList.add("hidden");
       document.getElementById("dashboardSection").classList.remove("hidden");
       document.getElementById("userInfo").classList.remove("hidden");
-      document.getElementById("welcomeText").innerHTML = "Logged in as <b>" + username + "</b> <span class='badge'>" + role.toUpperCase() + "</span> ";
+      document.getElementById("welcomeText").innerHTML = "Logged in as <b>" + escapeHtml(username) + "</b> <span class='badge'>" + escapeHtml(role.toUpperCase()) + "</span> ";
       if (role === "admin") { document.getElementById("adminSection").classList.remove("hidden"); loadAdminAnalytics(); }
       else { document.getElementById("adminSection").classList.add("hidden"); }
     }
@@ -396,11 +417,9 @@
       if (!username || !password) return showAuthMsg("Please enter both username and password.", "error");
       const fd = new FormData(); fd.append("username", username); fd.append("password", password);
       try {
-        const res = await fetch("/login", { method: "POST", body: fd });
+        const res = await fetch("/login", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json();
         if (!res.ok) return showAuthMsg(data.detail || "Login failed.", "error");
-        localStorage.setItem("username", data.username);
-        localStorage.setItem("role", data.role);
         showDashboard(data.username, data.role);
       } catch (e) { showAuthMsg("Server error: " + e.message, "error"); }
     }
@@ -408,11 +427,10 @@
     async function registerUser() {
       const username = document.getElementById("loginUser").value.trim();
       const password = document.getElementById("loginPass").value;
-      const role = document.getElementById("loginRole").value;
       if (username.length < 3 || password.length < 4) return showAuthMsg("Username min 3 chars, password min 4 chars.", "error");
-      const fd = new FormData(); fd.append("username", username); fd.append("password", password); fd.append("role", role);
+      const fd = new FormData(); fd.append("username", username); fd.append("password", password);
       try {
-        const res = await fetch("/register", { method: "POST", body: fd });
+        const res = await fetch("/register", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json();
         if (!res.ok) return showAuthMsg(data.detail || "Registration failed.", "error");
         showAuthMsg(data.message + " You can now sign in.", "success");
@@ -420,78 +438,217 @@
       } catch (e) { showAuthMsg("Server error: " + e.message, "error"); }
     }
 
-    function logoutUser() { localStorage.removeItem("username"); localStorage.removeItem("role"); location.reload(); }
+    async function logoutUser() {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      try { await fetch("/logout", { method: "POST", credentials: "same-origin" }); } catch (e) {}
+      localStorage.removeItem("username");
+      localStorage.removeItem("role");
+      location.reload();
+    }
+
+    function setProgress(pct, label) {
+      document.getElementById("progressWrap").classList.remove("hidden");
+      document.getElementById("progressBar").style.width = Math.max(0, Math.min(100, pct)) + "%";
+      document.getElementById("progressText").textContent = label;
+    }
+
+    async function pollJob(jobId) {
+      const status = document.getElementById("uploadStatus");
+      const btn = document.getElementById("analyzeBtn");
+      try {
+        const res = await fetch("/api/v1/jobs/" + encodeURIComponent(jobId), { credentials: "same-origin" });
+        const job = await res.json();
+        if (!res.ok) {
+          btn.disabled = false; btn.textContent = "Analyze Video";
+          status.textContent = "";
+          return alert(job.detail || "Failed to fetch job status.");
+        }
+        setProgress(job.progress || 0, `${job.stage || job.status} (${job.progress || 0}%)`);
+        if (job.status === "COMPLETED" && job.summary) {
+          btn.disabled = false; btn.textContent = "Analyze Video";
+          status.textContent = "Done!";
+          renderResults(job.summary);
+          return;
+        }
+        if (job.status === "FAILED") {
+          btn.disabled = false; btn.textContent = "Analyze Video";
+          status.textContent = "";
+          return alert(job.error_message || "Video processing failed.");
+        }
+        pollTimer = setTimeout(() => pollJob(jobId), 1000);
+      } catch (e) {
+        btn.disabled = false; btn.textContent = "Analyze Video";
+        status.textContent = "";
+        alert("Polling error: " + e.message);
+      }
+    }
 
     async function uploadVideo() {
       const fileInput = document.getElementById("videoFile");
       if (!fileInput.files.length) return alert("Please select a video file.");
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       const status = document.getElementById("uploadStatus");
       const btn = document.getElementById("analyzeBtn");
-      btn.disabled = true; btn.textContent = "Analyzing..."; status.textContent = "Processing video... please wait.";
-      const fd = new FormData(); fd.append("file", fileInput.files[0]); fd.append("username", localStorage.getItem("username") || "guest");
+      btn.disabled = true; btn.textContent = "Uploading..."; status.textContent = "Uploading video...";
+      setProgress(0, "Uploading (0%)");
+      const fd = new FormData(); fd.append("file", fileInput.files[0]);
       try {
-        const res = await fetch("/detect", { method: "POST", body: fd });
+        const res = await fetch("/api/v1/jobs", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json();
-        if (!res.ok) { status.textContent = ""; return alert(data.detail || "Error processing video."); }
-        status.textContent = "Done!"; renderResults(data);
-      } catch (e) { status.textContent = ""; alert("Error: " + e.message); }
-      finally { btn.disabled = false; btn.textContent = "Analyze Video"; }
+        if (!res.ok) {
+          btn.disabled = false; btn.textContent = "Analyze Video";
+          status.textContent = "";
+          return alert(data.detail || "Error uploading video.");
+        }
+        btn.textContent = "Analyzing...";
+        status.textContent = "Processing in background...";
+        setProgress(2, "Queued (2%)");
+        pollJob(data.job_id);
+      } catch (e) {
+        btn.disabled = false; btn.textContent = "Analyze Video";
+        status.textContent = "";
+        alert("Error: " + e.message);
+      }
     }
 
     function renderResults(d) {
       document.getElementById("resultsSection").classList.remove("hidden");
       const det = d.total_detections;
       document.getElementById("summaryGrid").innerHTML =
-        `<div class="stat"><div>Cars</div><div class="val">${det.Car}</div></div>` +
-        `<div class="stat"><div>Bikes/Cycles</div><div class="val">${det.Motorcycle}</div></div>` +
-        `<div class="stat"><div>Buses</div><div class="val">${det.Bus}</div></div>` +
-        `<div class="stat"><div>Trucks</div><div class="val">${det.Truck}</div></div>` +
-        `<div class="stat"><div>Avg Speed</div><div class="val">${d.avg_speed_kmh} km/h</div></div>` +
-        `<div class="stat"><div>IN / OUT</div><div class="val">${d.entries} / ${d.exits}</div></div>` +
-        `<div class="stat"><div>Congestion</div><div class="val">${d.congestion_level}</div></div>` +
-        `<div class="stat"><div>Lighting</div><div class="val">${d.lighting_mode}</div></div>` +
-        `<div class="stat"><div>Total Fines</div><div class="val">Rs.${d.total_fine_amount}</div></div>`;
+        `<div class="stat"><div>Cars</div><div class="val">${escapeHtml(det.Car)}</div></div>` +
+        `<div class="stat"><div>Bikes/Cycles</div><div class="val">${escapeHtml(det.Motorcycle)}</div></div>` +
+        `<div class="stat"><div>Buses</div><div class="val">${escapeHtml(det.Bus)}</div></div>` +
+        `<div class="stat"><div>Trucks</div><div class="val">${escapeHtml(det.Truck)}</div></div>` +
+        `<div class="stat"><div>Avg Speed</div><div class="val">${escapeHtml(d.avg_speed_kmh)} km/h</div></div>` +
+        `<div class="stat"><div>IN / OUT</div><div class="val">${escapeHtml(d.entries)} / ${escapeHtml(d.exits)}</div></div>` +
+        `<div class="stat"><div>Congestion</div><div class="val">${escapeHtml(d.congestion_level)}</div></div>` +
+        `<div class="stat"><div>Lighting</div><div class="val">${escapeHtml(d.lighting_mode)}</div></div>` +
+        `<div class="stat"><div>Total Fines</div><div class="val">Rs.${escapeHtml(d.total_fine_amount)}</div></div>`;
+      if (d.download_url) {
+        const videoEl = document.getElementById("resultVideo");
+        videoEl.src = d.download_url;
+        document.getElementById("videoPreviewWrap").classList.remove("hidden");
+        document.getElementById("downloadVideoLink").href = d.download_url + "?download=1";
+      }
+      if (d.report_url) {
+        document.getElementById("downloadReportLink").href = d.report_url;
+      }
       const ab = document.getElementById("alertsBox");
-      ab.innerHTML = d.alerts.length ? d.alerts.map(a => `<div class="alert-item"><b>${a.type}:</b> ${a.message}</div>`).join("") : "<p style='color:#94a3b8;'>No alerts detected.</p>";
+      ab.innerHTML = d.alerts.length ? d.alerts.map(a => `<div class="alert-item"><b>${escapeHtml(a.type)}:</b> ${escapeHtml(a.message)}</div>`).join("") : "<p style='color:#94a3b8;'>No alerts detected.</p>";
       const fb = document.getElementById("finesBody");
-      fb.innerHTML = d.fines.length ? d.fines.map(f => `<tr><td>${f.track_id}</td><td>${f.vehicle_type}</td><td>${f.plate}</td><td>${f.speed_kmh} km/h</td><td>${f.speed_limit} km/h</td><td>Rs.${f.fine_amount}</td></tr>`).join("") : "<tr><td colspan='6'>No fines issued.</td></tr>";
+      fb.innerHTML = d.fines.length ? d.fines.map(f => `<tr><td>${escapeHtml(f.track_id)}</td><td>${escapeHtml(f.vehicle_type)}</td><td>${escapeHtml(f.plate)}</td><td>${escapeHtml(f.speed_kmh)} km/h</td><td>${escapeHtml(f.speed_limit)} km/h</td><td>Rs.${escapeHtml(f.fine_amount)}</td></tr>`).join("") : "<tr><td colspan='6'>No fines issued.</td></tr>";
       const pb = document.getElementById("platesBody");
       const keys = Object.keys(d.detected_plates);
-      pb.innerHTML = keys.length ? keys.map(k => `<tr><td>${k}</td><td>${d.detected_plates[k]}</td></tr>`).join("") : "<tr><td colspan='2'>No plates detected.</td></tr>";
+      pb.innerHTML = keys.length ? keys.map(k => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(d.detected_plates[k])}</td></tr>`).join("") : "<tr><td colspan='2'>No plates detected.</td></tr>";
     }
 
     async function loadAdminAnalytics() {
-      const a = await (await fetch("/admin/analytics")).json();
+      const res = await fetch("/admin/analytics", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const a = await res.json();
       document.getElementById("adminContent").innerHTML = `<div class="grid">
-        <div class="stat"><div>Total Videos</div><div class="val">${a.total_videos}</div></div>
-        <div class="stat"><div>Total Vehicles</div><div class="val">${a.total_vehicles}</div></div>
-        <div class="stat"><div>Avg Speed</div><div class="val">${a.avg_speed_overall} km/h</div></div>
-        <div class="stat"><div>Total Alerts</div><div class="val">${a.total_alerts}</div></div>
-        <div class="stat"><div>Total Fines</div><div class="val">Rs.${a.total_fines}</div></div>
-        <div class="stat"><div>Top Class</div><div class="val">${a.top_vehicle_class}</div></div>
+        <div class="stat"><div>Total Videos</div><div class="val">${escapeHtml(a.total_videos)}</div></div>
+        <div class="stat"><div>Total Vehicles</div><div class="val">${escapeHtml(a.total_vehicles)}</div></div>
+        <div class="stat"><div>Avg Speed</div><div class="val">${escapeHtml(a.avg_speed_overall)} km/h</div></div>
+        <div class="stat"><div>Total Alerts</div><div class="val">${escapeHtml(a.total_alerts)}</div></div>
+        <div class="stat"><div>Total Fines</div><div class="val">Rs.${escapeHtml(a.total_fines)}</div></div>
+        <div class="stat"><div>Top Class</div><div class="val">${escapeHtml(a.top_vehicle_class)}</div></div>
       </div>`;
     }
 
     async function loadAdminUsers() {
-      const data = await (await fetch("/admin/users")).json();
-      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>S.No</th><th>Username</th><th>Role</th><th>Created</th><th>Action</th></tr></thead><tbody>${data.users.map(u => `<tr><td>${u.serial_no}</td><td>${u.username}</td><td>${u.role}</td><td>${u.created_at}</td><td>${u.username === 'admin' ? '-' : `<button class='danger' onclick='deleteUser(${u.id})'>Delete</button>`}</td></tr>`).join("")}</tbody></table>`;
+      const res = await fetch("/admin/users", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>S.No</th><th>Username</th><th>Role</th><th>Created</th><th>Action</th></tr></thead><tbody>${data.users.map(u => `<tr><td>${escapeHtml(u.serial_no)}</td><td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td>${u.username === 'admin' ? '-' : `<button class='danger' onclick='deleteUser(${Number(u.id)})'>Delete</button>`}</td></tr>`).join("")}</tbody></table>`;
     }
 
-    async function deleteUser(id) { if (!confirm("Delete this user and their logs?")) return; await fetch("/admin/users/" + id, { method: "DELETE" }); loadAdminUsers(); }
+    async function deleteUser(id) {
+      if (!confirm("Delete this user and all their logs, fines, and jobs?")) return;
+      await fetch("/admin/users/" + encodeURIComponent(id), { method: "DELETE", credentials: "same-origin" });
+      loadAdminUsers();
+    }
 
     async function loadAdminLogs() {
-      const data = await (await fetch("/admin/logs")).json();
-      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>User</th><th>File</th><th>Cars</th><th>Bikes</th><th>Buses</th><th>Trucks</th><th>Avg Spd</th><th>Congestion</th><th>Fines</th><th>Date</th></tr></thead><tbody>${data.logs.map(l => `<tr><td>${l.username}</td><td>${l.filename}</td><td>${l.cars}</td><td>${l.motorcycles}</td><td>${l.buses}</td><td>${l.trucks}</td><td>${l.avg_speed}</td><td>${l.congestion_level}</td><td>Rs.${l.total_fines}</td><td>${l.created_at}</td></tr>`).join("")}</tbody></table>`;
+      const res = await fetch("/admin/logs", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>User</th><th>File</th><th>Cars</th><th>Bikes</th><th>Buses</th><th>Trucks</th><th>Avg Spd</th><th>Congestion</th><th>Fines</th><th>Date</th></tr></thead><tbody>${data.logs.map(l => `<tr><td>${escapeHtml(l.username)}</td><td>${escapeHtml(l.filename)}</td><td>${escapeHtml(l.cars)}</td><td>${escapeHtml(l.motorcycles)}</td><td>${escapeHtml(l.buses)}</td><td>${escapeHtml(l.trucks)}</td><td>${escapeHtml(l.avg_speed)}</td><td>${escapeHtml(l.congestion_level)}</td><td>Rs.${escapeHtml(l.total_fines)}</td><td>${escapeHtml(l.created_at)}</td></tr>`).join("")}</tbody></table>`;
     }
 
     async function loadAdminFines() {
-      const data = await (await fetch("/admin/fines")).json();
-      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>Plate</th><th>Type</th><th>Speed</th><th>Limit</th><th>Fine</th><th>Status</th><th>Date</th></tr></thead><tbody>${data.fines.map(f => `<tr><td>${f.plate}</td><td>${f.vehicle_type}</td><td>${f.speed_kmh}</td><td>${f.speed_limit}</td><td>Rs.${f.fine_amount}</td><td>${f.status}</td><td>${f.created_at}</td></tr>`).join("")}</tbody></table>`;
+      const res = await fetch("/admin/fines", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>Plate</th><th>Type</th><th>Conf</th><th>Speed</th><th>Fine</th><th>Status</th><th>Evidence</th><th>Review</th></tr></thead><tbody>${data.fines.map(f => {
+        const fid = Number(f.id);
+        const evBtn = f.has_evidence ? `<button class='secondary' onclick='openEvidenceModal(${fid})'>View</button>` : "-";
+        let actions = "-";
+        if (f.status === "PENDING_REVIEW") {
+          actions = `<button onclick='reviewFine(${fid}, "APPROVED")'>Approve</button> <button class='danger' onclick='reviewFine(${fid}, "DISMISSED")'>Dismiss</button>`;
+        } else if (f.status === "APPROVED" || f.status === "UNPAID" || f.status === "DISPUTED") {
+          actions = `<button onclick='reviewFine(${fid}, "PAID")'>Mark Paid</button> <button class='danger' onclick='reviewFine(${fid}, "DISMISSED")'>Dismiss</button>`;
+        }
+        return `<tr><td>${escapeHtml(f.plate)}</td><td>${escapeHtml(f.vehicle_type)}</td><td>${escapeHtml((f.plate_confidence || 0).toFixed(2))}</td><td>${escapeHtml(f.speed_kmh)} / ${escapeHtml(f.speed_limit)}</td><td>Rs.${escapeHtml(f.fine_amount)}</td><td>${escapeHtml(f.status)}</td><td>${evBtn}</td><td>${actions}</td></tr>`;
+      }).join("")}</tbody></table>`;
     }
 
-    const savedUser = localStorage.getItem("username");
-    const savedRole = localStorage.getItem("role");
-    if (savedUser && savedRole) showDashboard(savedUser, savedRole);
+    async function reviewFine(fineId, status) {
+      const res = await fetch("/admin/fines/" + encodeURIComponent(fineId), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ status })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        return alert(err.detail || "Failed to update fine status.");
+      }
+      loadAdminFines();
+    }
+
+    async function openEvidenceModal(fineId) {
+      const modal = document.getElementById("evidenceModal");
+      const body = document.getElementById("evidenceBody");
+      body.innerHTML = "<p>Loading evidence...</p>";
+      modal.classList.remove("hidden");
+      modal.style.display = "flex";
+      let metaHtml = "";
+      try {
+        const res = await fetch(`/api/v1/fines/${encodeURIComponent(fineId)}/evidence/metadata.json`, { credentials: "same-origin" });
+        if (res.ok) {
+          const meta = await res.json();
+          metaHtml = `<pre style="background:#0f172a;padding:10px;border-radius:6px;overflow:auto;font-size:12px;">${escapeHtml(JSON.stringify(meta, null, 2))}</pre>`;
+        }
+      } catch (e) {}
+      body.innerHTML =
+        `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">` +
+        `<div><div style="font-size:12px;color:#94a3b8;margin-bottom:4px;">Vehicle Crop</div><img src="/api/v1/fines/${encodeURIComponent(fineId)}/evidence/vehicle.jpg" style="width:100%;border-radius:6px;border:1px solid #334155;" /></div>` +
+        `<div><div style="font-size:12px;color:#94a3b8;margin-bottom:4px;">Plate Crop</div><img src="/api/v1/fines/${encodeURIComponent(fineId)}/evidence/plate.jpg" style="width:100%;border-radius:6px;border:1px solid #334155;" /></div>` +
+        `</div>` +
+        `<div style="margin-bottom:10px;"><div style="font-size:12px;color:#94a3b8;margin-bottom:4px;">Context Frame</div><img src="/api/v1/fines/${encodeURIComponent(fineId)}/evidence/frame.jpg" style="width:100%;border-radius:6px;border:1px solid #334155;" /></div>` +
+        metaHtml;
+    }
+
+    function closeEvidenceModal() {
+      const modal = document.getElementById("evidenceModal");
+      modal.classList.add("hidden");
+      modal.style.display = "none";
+    }
+
+    // Verify active session server-side on page load instead of trusting localStorage
+    (async function checkSession() {
+      try {
+        const res = await fetch("/me", { credentials: "same-origin" });
+        if (res.ok) {
+          const user = await res.json();
+          showDashboard(user.username, user.role);
+        } else {
+          localStorage.removeItem("username");
+          localStorage.removeItem("role");
+        }
+      } catch (e) {}
+    })();
   </script>
 </body>
 </html>

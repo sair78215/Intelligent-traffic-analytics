@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intelligent-traffic-analytics"
+version = "2.0.0"
+description = "CPU-friendly traffic analytics API with YOLOv8/OpenVINO, ByteTrack, BEV calibration, debounced alerts, 2-stage ANPR, and E-Challan evidence workflows."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.7",
+    "python-multipart>=0.0.9",
+    "ultralytics>=8.3",
+    "openvino>=2024.0",
+    "easyocr>=1.7",
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "opencv-python-headless>=4.9",
+    "lap>=0.5",
+    "PyYAML>=6.0",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "scikit-image>=0.22",
+    "pillow>=10.0",
+    "shapely>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["httpx2>=2.0", "pytest>=8.0"]
+benchmark = ["ensemble-boxes>=1.0"]
+postgres = ["psycopg[binary]>=3.2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,55 @@
+services:
+  api:
+    build: .
+    container_name: traffic-analytics-api
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=sqlite:////app/data/users.db
+      - DB_PATH=/app/data/users.db
+      - ARTIFACTS_DIR=/app/artifacts
+      - MODEL_PATH=/app/models/yolov8s_openvino_model
+      - LOG_FORMAT=json
+    volumes:
+      - traffic_data:/app/data
+      - traffic_artifacts:/app/artifacts
+      - ./yolov8s_openvino_model:/app/models/yolov8s_openvino_model:ro
+    restart: unless-stopped
+
+  # Optional production scale services (activate with: docker compose --profile scale up -d)
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["scale"]
+    environment:
+      POSTGRES_DB: traffic_analytics
+      POSTGRES_USER: traffic
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-db-password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traffic -d traffic_analytics"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["scale"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  traffic_data:
+  traffic_artifacts:
+  pg_data:
+  redis_data:
