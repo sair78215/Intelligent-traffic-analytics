@@ -132,7 +132,7 @@
           <div class="showcase-copy">
             <p>
               Our AI Traffic Analytics engine analyzes any uploaded road surveillance video to measure vehicle counts,
-              directional flow (IN/OUT), average speeds, and congestion patterns—all in a single automated run without manual counting.
+              directional flow (IN/OUT), average speeds, and congestion patterns &mdash; all in a single automated run without manual counting.
             </p>
             <p>
               Each analysis report breaks road intelligence down into key areas: vehicle classification and volume trends,
@@ -220,7 +220,7 @@
       <div class="card">
         <h2>How to Use</h2>
         <div class="steps-grid">
-          <div class="step-box"><span class="step-num">1</span><b>Sign In or Register</b> as a User or Admin account.</div>
+          <div class="step-box"><span class="step-num">1</span><b>Sign In or Register</b> as a User account.</div>
           <div class="step-box"><span class="step-num">2</span><b>Upload a Traffic Video</b> (MP4, AVI, MOV) from your device.</div>
           <div class="step-box"><span class="step-num">3</span><b>Review AI Results</b> including counts, alerts, plates, and fines.</div>
           <div class="step-box"><span class="step-num">4</span><b>Download Reports</b> (annotated video and CSV summary).</div>
@@ -257,12 +257,10 @@
         <label for="loginRole">Account Role</label>
         <select id="loginRole">
           <option value="user">User (Upload &amp; View Reports)</option>
-          <option value="admin">Admin (Full Analytics &amp; User Management)</option>
         </select>
       </div>
 
       <button id="authSubmitBtn" class="submit-btn" onclick="submitAuth()">Sign In</button>
-      <p style="font-size:12px;color:#94a3b8;margin:12px 0 0;text-align:center;">Default admin: <b>admin</b> / <b>admin123</b></p>
     </div>
 
     <!-- MAIN DASHBOARD -->
@@ -278,9 +276,10 @@
         <div class="card">
           <h2>Detection Summary</h2>
           <div class="grid" id="summaryGrid"></div>
+          <div style="margin-top:15px;"><video id="previewVideo" controls playsinline style="width:100%;max-height:520px;border-radius:8px;background:#000;margin-bottom:12px;"></video></div>
           <div style="margin-top:15px;">
-            <a href="/download" target="_blank"><button>Download Annotated Video</button></a>
-            <a href="/download-report" target="_blank"><button class="secondary">Download CSV Report</button></a>
+            <a id="downloadVideoLink" href="/download" target="_blank"><button>Download Annotated Video</button></a>
+            <a id="downloadReportLink" href="/download-report" target="_blank"><button class="secondary">Download CSV Report</button></a>
           </div>
         </div>
 
@@ -325,6 +324,30 @@
 
   <script>
     let authMode = "login";
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    async function apiFetch(url, options = {}) {
+      const opts = { ...options, credentials: "same-origin" };
+      const res = await fetch(url, opts);
+      if (res.status === 401 || res.status === 403) {
+        localStorage.removeItem("username");
+        localStorage.removeItem("role");
+        document.getElementById("dashboardSection").classList.add("hidden");
+        document.getElementById("userInfo").classList.add("hidden");
+        openAuth("login");
+        showAuthMsg("Session expired or unauthorized. Please sign in again.", "error");
+        throw new Error("Unauthorized");
+      }
+      return res;
+    }
 
     const techDetails = {
       yolo: "<b>YOLOv8 + ByteTrack:</b> Detects Cars, Motorcycles, Bicycles, Buses, and Trucks in every processed frame and assigns unique Track IDs to count IN/OUT crossings and estimate speed.",
@@ -385,18 +408,25 @@
       document.getElementById("authSection").classList.add("hidden");
       document.getElementById("dashboardSection").classList.remove("hidden");
       document.getElementById("userInfo").classList.remove("hidden");
-      document.getElementById("welcomeText").innerHTML = "Logged in as <b>" + username + "</b> <span class='badge'>" + role.toUpperCase() + "</span> ";
-      if (role === "admin") { document.getElementById("adminSection").classList.remove("hidden"); loadAdminAnalytics(); }
-      else { document.getElementById("adminSection").classList.add("hidden"); }
+      document.getElementById("welcomeText").innerHTML =
+        `Logged in as <b>${escapeHtml(username)}</b> <span class="badge">${escapeHtml(role.toUpperCase())}</span> `;
+      if (role === "admin") {
+        document.getElementById("adminSection").classList.remove("hidden");
+        loadAdminAnalytics();
+      } else {
+        document.getElementById("adminSection").classList.add("hidden");
+      }
     }
 
     async function loginUser() {
       const username = document.getElementById("loginUser").value.trim();
       const password = document.getElementById("loginPass").value;
       if (!username || !password) return showAuthMsg("Please enter both username and password.", "error");
-      const fd = new FormData(); fd.append("username", username); fd.append("password", password);
+      const fd = new FormData();
+      fd.append("username", username);
+      fd.append("password", password);
       try {
-        const res = await fetch("/login", { method: "POST", body: fd });
+        const res = await fetch("/login", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json();
         if (!res.ok) return showAuthMsg(data.detail || "Login failed.", "error");
         localStorage.setItem("username", data.username);
@@ -410,9 +440,12 @@
       const password = document.getElementById("loginPass").value;
       const role = document.getElementById("loginRole").value;
       if (username.length < 3 || password.length < 4) return showAuthMsg("Username min 3 chars, password min 4 chars.", "error");
-      const fd = new FormData(); fd.append("username", username); fd.append("password", password); fd.append("role", role);
+      const fd = new FormData();
+      fd.append("username", username);
+      fd.append("password", password);
+      fd.append("role", role);
       try {
-        const res = await fetch("/register", { method: "POST", body: fd });
+        const res = await fetch("/register", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json();
         if (!res.ok) return showAuthMsg(data.detail || "Registration failed.", "error");
         showAuthMsg(data.message + " You can now sign in.", "success");
@@ -420,73 +453,113 @@
       } catch (e) { showAuthMsg("Server error: " + e.message, "error"); }
     }
 
-    function logoutUser() { localStorage.removeItem("username"); localStorage.removeItem("role"); location.reload(); }
+    async function logoutUser() {
+      try { await fetch("/logout", { method: "POST", credentials: "same-origin" }); } catch (_) {}
+      localStorage.removeItem("username");
+      localStorage.removeItem("role");
+      location.reload();
+    }
 
     async function uploadVideo() {
       const fileInput = document.getElementById("videoFile");
       if (!fileInput.files.length) return alert("Please select a video file.");
       const status = document.getElementById("uploadStatus");
       const btn = document.getElementById("analyzeBtn");
-      btn.disabled = true; btn.textContent = "Analyzing..."; status.textContent = "Processing video... please wait.";
-      const fd = new FormData(); fd.append("file", fileInput.files[0]); fd.append("username", localStorage.getItem("username") || "guest");
+      btn.disabled = true;
+      btn.textContent = "Analyzing...";
+      status.textContent = "Processing video... please wait.";
+      const fd = new FormData();
+      fd.append("file", fileInput.files[0]);
+      fd.append("username", localStorage.getItem("username") || "guest");
       try {
-        const res = await fetch("/detect", { method: "POST", body: fd });
+        const res = await fetch("/detect", { method: "POST", body: fd, credentials: "same-origin" });
         const data = await res.json();
         if (!res.ok) { status.textContent = ""; return alert(data.detail || "Error processing video."); }
-        status.textContent = "Done!"; renderResults(data);
+        status.textContent = "Done!";
+        renderResults(data);
       } catch (e) { status.textContent = ""; alert("Error: " + e.message); }
       finally { btn.disabled = false; btn.textContent = "Analyze Video"; }
     }
 
     function renderResults(d) {
       document.getElementById("resultsSection").classList.remove("hidden");
+      if (d.download_url) { document.getElementById("downloadVideoLink").href = d.download_url; const v = document.getElementById("previewVideo"); v.src = d.download_url; v.load(); }
+      if (d.report_url) document.getElementById("downloadReportLink").href = d.report_url;
+
       const det = d.total_detections;
       document.getElementById("summaryGrid").innerHTML =
-        `<div class="stat"><div>Cars</div><div class="val">${det.Car}</div></div>` +
-        `<div class="stat"><div>Bikes/Cycles</div><div class="val">${det.Motorcycle}</div></div>` +
-        `<div class="stat"><div>Buses</div><div class="val">${det.Bus}</div></div>` +
-        `<div class="stat"><div>Trucks</div><div class="val">${det.Truck}</div></div>` +
-        `<div class="stat"><div>Avg Speed</div><div class="val">${d.avg_speed_kmh} km/h</div></div>` +
-        `<div class="stat"><div>IN / OUT</div><div class="val">${d.entries} / ${d.exits}</div></div>` +
-        `<div class="stat"><div>Congestion</div><div class="val">${d.congestion_level}</div></div>` +
-        `<div class="stat"><div>Lighting</div><div class="val">${d.lighting_mode}</div></div>` +
-        `<div class="stat"><div>Total Fines</div><div class="val">Rs.${d.total_fine_amount}</div></div>`;
+        `<div class="stat"><div>Cars</div><div class="val">${escapeHtml(det.Car)}</div></div>` +
+        `<div class="stat"><div>Bikes/Cycles</div><div class="val">${escapeHtml(det.Motorcycle)}</div></div>` +
+        `<div class="stat"><div>Buses</div><div class="val">${escapeHtml(det.Bus)}</div></div>` +
+        `<div class="stat"><div>Trucks</div><div class="val">${escapeHtml(det.Truck)}</div></div>` +
+        `<div class="stat"><div>Avg Speed</div><div class="val">${escapeHtml(d.avg_speed_kmh)} km/h</div></div>` +
+        `<div class="stat"><div>IN / OUT</div><div class="val">${escapeHtml(d.entries)} / ${escapeHtml(d.exits)}</div></div>` +
+        `<div class="stat"><div>Congestion</div><div class="val">${escapeHtml(d.congestion_level)}</div></div>` +
+        `<div class="stat"><div>Lighting</div><div class="val">${escapeHtml(d.lighting_mode)}</div></div>` +
+        `<div class="stat"><div>Total Fines</div><div class="val">Rs.${escapeHtml(d.total_fine_amount)}</div></div>`;
+
       const ab = document.getElementById("alertsBox");
-      ab.innerHTML = d.alerts.length ? d.alerts.map(a => `<div class="alert-item"><b>${a.type}:</b> ${a.message}</div>`).join("") : "<p style='color:#94a3b8;'>No alerts detected.</p>";
+      ab.innerHTML = d.alerts.length
+        ? d.alerts.map(a => `<div class="alert-item"><b>${escapeHtml(a.type)}:</b> ${escapeHtml(a.message)}</div>`).join("")
+        : "<p style='color:#94a3b8;'>No alerts detected.</p>";
+
       const fb = document.getElementById("finesBody");
-      fb.innerHTML = d.fines.length ? d.fines.map(f => `<tr><td>${f.track_id}</td><td>${f.vehicle_type}</td><td>${f.plate}</td><td>${f.speed_kmh} km/h</td><td>${f.speed_limit} km/h</td><td>Rs.${f.fine_amount}</td></tr>`).join("") : "<tr><td colspan='6'>No fines issued.</td></tr>";
+      fb.innerHTML = d.fines.length
+        ? d.fines.map(f => `<tr><td>${escapeHtml(f.track_id)}</td><td>${escapeHtml(f.vehicle_type)}</td><td>${escapeHtml(f.plate)}</td><td>${escapeHtml(f.speed_kmh)} km/h</td><td>${escapeHtml(f.speed_limit)} km/h</td><td>Rs.${escapeHtml(f.fine_amount)}</td></tr>`).join("")
+        : "<tr><td colspan='6'>No fines issued.</td></tr>";
+
       const pb = document.getElementById("platesBody");
       const keys = Object.keys(d.detected_plates);
-      pb.innerHTML = keys.length ? keys.map(k => `<tr><td>${k}</td><td>${d.detected_plates[k]}</td></tr>`).join("") : "<tr><td colspan='2'>No plates detected.</td></tr>";
+      pb.innerHTML = keys.length
+        ? keys.map(k => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(d.detected_plates[k])}</td></tr>`).join("")
+        : "<tr><td colspan='2'>No plates detected.</td></tr>";
     }
 
     async function loadAdminAnalytics() {
-      const a = await (await fetch("/admin/analytics")).json();
-      document.getElementById("adminContent").innerHTML = `<div class="grid">
-        <div class="stat"><div>Total Videos</div><div class="val">${a.total_videos}</div></div>
-        <div class="stat"><div>Total Vehicles</div><div class="val">${a.total_vehicles}</div></div>
-        <div class="stat"><div>Avg Speed</div><div class="val">${a.avg_speed_overall} km/h</div></div>
-        <div class="stat"><div>Total Alerts</div><div class="val">${a.total_alerts}</div></div>
-        <div class="stat"><div>Total Fines</div><div class="val">Rs.${a.total_fines}</div></div>
-        <div class="stat"><div>Top Class</div><div class="val">${a.top_vehicle_class}</div></div>
-      </div>`;
+      try {
+        const res = await apiFetch("/admin/analytics");
+        const a = await res.json();
+        document.getElementById("adminContent").innerHTML = `<div class="grid">
+          <div class="stat"><div>Total Videos</div><div class="val">${escapeHtml(a.total_videos)}</div></div>
+          <div class="stat"><div>Total Vehicles</div><div class="val">${escapeHtml(a.total_vehicles)}</div></div>
+          <div class="stat"><div>Avg Speed</div><div class="val">${escapeHtml(a.avg_speed_overall)} km/h</div></div>
+          <div class="stat"><div>Total Alerts</div><div class="val">${escapeHtml(a.total_alerts)}</div></div>
+          <div class="stat"><div>Total Fines</div><div class="val">Rs.${escapeHtml(a.total_fines)}</div></div>
+          <div class="stat"><div>Top Class</div><div class="val">${escapeHtml(a.top_vehicle_class)}</div></div>
+        </div>`;
+      } catch (_) {}
     }
 
     async function loadAdminUsers() {
-      const data = await (await fetch("/admin/users")).json();
-      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>S.No</th><th>Username</th><th>Role</th><th>Created</th><th>Action</th></tr></thead><tbody>${data.users.map(u => `<tr><td>${u.serial_no}</td><td>${u.username}</td><td>${u.role}</td><td>${u.created_at}</td><td>${u.username === 'admin' ? '-' : `<button class='danger' onclick='deleteUser(${u.id})'>Delete</button>`}</td></tr>`).join("")}</tbody></table>`;
+      try {
+        const res = await apiFetch("/admin/users");
+        const data = await res.json();
+        document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>S.No</th><th>Username</th><th>Role</th><th>Created</th><th>Action</th></tr></thead><tbody>${data.users.map(u => `<tr><td>${escapeHtml(u.serial_no)}</td><td>${escapeHtml(u.username)}</td><td>${escapeHtml(u.role)}</td><td>${escapeHtml(u.created_at)}</td><td>${u.username === 'admin' ? '-' : `<button class="danger" onclick="deleteUser(${Number(u.id)})">Delete</button>`}</td></tr>`).join("")}</tbody></table>`;
+      } catch (_) {}
     }
 
-    async function deleteUser(id) { if (!confirm("Delete this user and their logs?")) return; await fetch("/admin/users/" + id, { method: "DELETE" }); loadAdminUsers(); }
+    async function deleteUser(id) {
+      if (!confirm("Delete this user and their logs?")) return;
+      try {
+        await apiFetch("/admin/users/" + encodeURIComponent(id), { method: "DELETE" });
+        loadAdminUsers();
+      } catch (_) {}
+    }
 
     async function loadAdminLogs() {
-      const data = await (await fetch("/admin/logs")).json();
-      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>User</th><th>File</th><th>Cars</th><th>Bikes</th><th>Buses</th><th>Trucks</th><th>Avg Spd</th><th>Congestion</th><th>Fines</th><th>Date</th></tr></thead><tbody>${data.logs.map(l => `<tr><td>${l.username}</td><td>${l.filename}</td><td>${l.cars}</td><td>${l.motorcycles}</td><td>${l.buses}</td><td>${l.trucks}</td><td>${l.avg_speed}</td><td>${l.congestion_level}</td><td>Rs.${l.total_fines}</td><td>${l.created_at}</td></tr>`).join("")}</tbody></table>`;
+      try {
+        const res = await apiFetch("/admin/logs");
+        const data = await res.json();
+        document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>User</th><th>File</th><th>Cars</th><th>Bikes</th><th>Buses</th><th>Trucks</th><th>Avg Spd</th><th>Congestion</th><th>Fines</th><th>Date</th></tr></thead><tbody>${data.logs.map(l => `<tr><td>${escapeHtml(l.username)}</td><td>${escapeHtml(l.filename)}</td><td>${escapeHtml(l.cars)}</td><td>${escapeHtml(l.motorcycles)}</td><td>${escapeHtml(l.buses)}</td><td>${escapeHtml(l.trucks)}</td><td>${escapeHtml(l.avg_speed)}</td><td>${escapeHtml(l.congestion_level)}</td><td>Rs.${escapeHtml(l.total_fines)}</td><td>${escapeHtml(l.created_at)}</td></tr>`).join("")}</tbody></table>`;
+      } catch (_) {}
     }
 
     async function loadAdminFines() {
-      const data = await (await fetch("/admin/fines")).json();
-      document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>Plate</th><th>Type</th><th>Speed</th><th>Limit</th><th>Fine</th><th>Status</th><th>Date</th></tr></thead><tbody>${data.fines.map(f => `<tr><td>${f.plate}</td><td>${f.vehicle_type}</td><td>${f.speed_kmh}</td><td>${f.speed_limit}</td><td>Rs.${f.fine_amount}</td><td>${f.status}</td><td>${f.created_at}</td></tr>`).join("")}</tbody></table>`;
+      try {
+        const res = await apiFetch("/admin/fines");
+        const data = await res.json();
+        document.getElementById("adminContent").innerHTML = `<table><thead><tr><th>Plate</th><th>Type</th><th>Speed</th><th>Limit</th><th>Fine</th><th>Status</th><th>Date</th></tr></thead><tbody>${data.fines.map(f => `<tr><td>${escapeHtml(f.plate)}</td><td>${escapeHtml(f.vehicle_type)}</td><td>${escapeHtml(f.speed_kmh)}</td><td>${escapeHtml(f.speed_limit)}</td><td>Rs.${escapeHtml(f.fine_amount)}</td><td>${escapeHtml(f.status)}</td><td>${escapeHtml(f.created_at)}</td></tr>`).join("")}</tbody></table>`;
+      } catch (_) {}
     }
 
     const savedUser = localStorage.getItem("username");

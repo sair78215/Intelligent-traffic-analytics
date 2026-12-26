@@ -8,3 +8,6 @@ __pycache__/
 *.sqlite3
 .env
 yolov8s_openvino_model/
+users.db
+artifacts/
+*.zip
