@@ -58,7 +58,9 @@ class TestPhase5Ops(unittest.TestCase):
         self.assertEqual(self.client.get("/metrics").status_code, 401)
 
         # Standard user -> 403
-        self.client.post("/register", data={"username": "opsuser", "password": "pw123"})
+        self.client.post("/login", data={"username": "admin", "password": self.admin_pw})
+        self.client.post("/admin/users", json={"username": "opsuser", "password": "pw123", "role": "user"})
+        self.client.post("/logout")
         self.client.post("/login", data={"username": "opsuser", "password": "pw123"})
         self.assertEqual(self.client.get("/metrics").status_code, 403)
         self.client.post("/logout")

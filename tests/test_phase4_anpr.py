@@ -98,9 +98,11 @@ class TestPhase4ANPRAndEvidence(unittest.TestCase):
         self.assertEqual(majority_vote_plates([]), ("", 0.0))
 
     def test_evidence_bundle_serving_allowlist_and_rbac(self):
-        # Create owner user & other user
-        self.client.post("/register", data={"username": "owner", "password": "pw123"})
-        self.client.post("/register", data={"username": "stranger", "password": "pw123"})
+        # Create owner user & other user via admin
+        self.client.post("/login", data={"username": "admin", "password": self.admin_pw})
+        self.client.post("/admin/users", json={"username": "owner", "password": "pw123", "role": "user"})
+        self.client.post("/admin/users", json={"username": "stranger", "password": "pw123", "role": "user"})
+        self.client.post("/logout")
 
         dummy_frame = np.full((120, 200, 3), 60, dtype=np.uint8)
         dummy_veh = np.full((60, 80, 3), 100, dtype=np.uint8)

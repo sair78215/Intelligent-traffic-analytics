@@ -170,7 +170,9 @@ class TestPhase3Accuracy(unittest.TestCase):
             traffic_app.init_db()
             try:
                 client = TestClient(traffic_app.app)
-                client.post("/register", data={"username": "cfguser", "password": "pw123"})
+                client.post("/login", data={"username": "admin", "password": os.getenv("INITIAL_ADMIN_PASSWORD", "admin123")})
+                client.post("/admin/users", json={"username": "cfguser", "password": "pw123", "role": "user"})
+                client.post("/logout")
                 client.post("/login", data={"username": "cfguser", "password": "pw123"})
                 r = client.post(
                     "/api/v1/jobs",

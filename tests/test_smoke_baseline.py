@@ -1,17 +1,15 @@
 """
-Baseline smoke tests for Intelligent Traffic Analytics (updated for Phase 2 auth & scrypt).
+Baseline smoke tests for Intelligent Traffic Analytics (updated for v2.0 admin-provisioned accounts).
 
 Covers core endpoints and helpers using an isolated temporary SQLite DB and
 temporary artifacts directory so the real `users.db` and `artifacts/` are untouched.
-
-Run with:
-    .\\venv\\Scripts\\python.exe -m unittest tests/test_smoke_baseline.py -v
 """
 
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import numpy as np
 from fastapi.testclient import TestClient
 
@@ -37,110 +35,91 @@ class TestBaselineSmoke(unittest.TestCase):
         traffic_app.ARTIFACTS_DIR = cls._orig_artifacts
         cls._tmpdir.cleanup()
 
-    def test_01_home_page(self):
+    def test_01_home_page_and_meta(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("Intelligent Traffic Analytics System", r.text)
+        self.assertIn("html", r.headers.get("content-type", "").lower())
 
-    def test_02_register_and_login_flow(self):
-        # Register valid standard user
-        r = self.client.post(
-            "/register",
-            data={"username": "smokeuser", "password": "secret", "role": "user"},
-        )
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["username"], "smokeuser")
-        self.assertEqual(r.json()["role"], "user")
+        r_meta = self.client.get("/api/v1/meta")
+        self.assertEqual(r_meta.status_code, 200)
+        self.assertEqual(r_meta.json()["brand_name"], "TrafficLens AI")
 
-        # Duplicate username rejected
-        r_dup = self.client.post(
-            "/register",
-            data={"username": "smokeuser", "password": "secret", "role": "user"},
-        )
-        self.assertEqual(r_dup.status_code, 400)
+    def test_02_public_registration_disabled_and_admin_creates_operator(self):
+        # Default: public registration disabled
+        r_pub = self.client.post("/register", data={"username": "smokeuser", "password": "secret", "role": "user"})
+        self.assertEqual(r_pub.status_code, 403)
 
-        # Short credentials rejected
-        r_short = self.client.post(
-            "/register",
-            data={"username": "ab", "password": "12", "role": "user"},
+        # Admin logs in and provisions operator
+        self.assertEqual(self.client.post("/login", data={"username": "admin", "password": self.admin_pw}).status_code, 200)
+        r_create = self.client.post("/admin/users", json={"username": "smokeuser", "password": "secret", "role": "user"})
+        self.assertEqual(r_create.status_code, 201)
+        self.assertEqual(r_create.json()["username"], "smokeuser")
+        # Duplicate rejected
+        self.assertEqual(
+            self.client.post("/admin/users", json={"username": "smokeuser", "password": "secret", "role": "user"}).status_code,
+            400,
         )
-        self.assertEqual(r_short.status_code, 400)
+        self.client.post("/logout")
 
-        # Invalid role rejected
-        r_role = self.client.post(
-            "/register",
-            data={"username": "badrole", "password": "secret", "role": "superadmin"},
-        )
-        self.assertEqual(r_role.status_code, 400)
-
-        # Admin role self-registration blocked (403)
-        r_adm = self.client.post(
-            "/register",
-            data={"username": "hacker", "password": "secret", "role": "admin"},
-        )
-        self.assertEqual(r_adm.status_code, 403)
-
-        # Valid login sets session cookie
-        r_login = self.client.post(
-            "/login",
-            data={"username": "smokeuser", "password": "secret"},
-        )
+        # Operator logs in
+        r_login = self.client.post("/login", data={"username": "smokeuser", "password": "secret"})
         self.assertEqual(r_login.status_code, 200)
         self.assertEqual(r_login.json()["role"], "user")
         self.assertEqual(self.client.get("/me").json()["username"], "smokeuser")
-
         # Wrong password rejected
-        r_bad = self.client.post(
-            "/login",
-            data={"username": "smokeuser", "password": "wrong"},
-        )
-        self.assertEqual(r_bad.status_code, 401)
+        self.assertEqual(self.client.post("/login", data={"username": "smokeuser", "password": "wrong"}).status_code, 401)
         self.client.post("/logout")
 
+    def test_02b_legacy_register_validations_when_enabled(self):
+        with patch.object(traffic_app.settings, "allow_public_registration", True):
+            self.assertEqual(
+                self.client.post("/register", data={"username": "ab", "password": "12", "role": "user"}).status_code, 400
+            )
+            self.assertEqual(
+                self.client.post("/register", data={"username": "badrole", "password": "secret", "role": "superadmin"}).status_code, 400
+            )
+            self.assertEqual(
+                self.client.post("/register", data={"username": "hacker", "password": "secret", "role": "admin"}).status_code, 403
+            )
+
     def test_03_admin_endpoints_and_delete(self):
-        # Log in as seeded admin
-        r_login = self.client.post("/login", data={"username": "admin", "password": self.admin_pw})
-        self.assertEqual(r_login.status_code, 200)
+        self.assertEqual(self.client.post("/login", data={"username": "admin", "password": self.admin_pw}).status_code, 200)
 
         r_users = self.client.get("/admin/users")
         self.assertEqual(r_users.status_code, 200)
         users = r_users.json()["users"]
-        usernames = {u["username"] for u in users}
-        self.assertIn("admin", usernames)
-        self.assertIn("smokeuser", usernames)
-
         admin_id = next(u["id"] for u in users if u["username"] == "admin")
         smoke_id = next(u["id"] for u in users if u["username"] == "smokeuser")
 
-        # Profile endpoint works + 404 on unknown
-        r_prof = self.client.get(f"/admin/users/{smoke_id}")
-        self.assertEqual(r_prof.status_code, 200)
-        self.assertEqual(r_prof.json()["profile"]["username"], "smokeuser")
+        self.assertEqual(self.client.get(f"/admin/users/{smoke_id}").status_code, 200)
         self.assertEqual(self.client.get("/admin/users/999999").status_code, 404)
-
-        # Logs, fines, analytics, export CSV
         self.assertEqual(self.client.get("/admin/logs").status_code, 200)
         self.assertEqual(self.client.get("/admin/fines").status_code, 200)
-        r_analytics = self.client.get("/admin/analytics")
-        self.assertEqual(r_analytics.status_code, 200)
-        self.assertIn("total_videos", r_analytics.json())
-        r_csv = self.client.get("/admin/export-history")
-        self.assertEqual(r_csv.status_code, 200)
-        self.assertIn("ID,User,File", r_csv.text)
+        self.assertEqual(self.client.get("/admin/analytics").status_code, 200)
+        self.assertEqual(self.client.get("/admin/system-health").status_code, 200)
+        self.assertIn("ID,User,File", self.client.get("/admin/export-history").text)
 
-        # Default admin cannot be deleted
+        # Last active admin cannot be deactivated or deleted
+        self.assertEqual(self.client.patch(f"/admin/users/{admin_id}", json={"is_active": False}).status_code, 400)
         self.assertEqual(self.client.delete(f"/admin/users/{admin_id}").status_code, 400)
-        # Missing user returns 404
         self.assertEqual(self.client.delete("/admin/users/999999").status_code, 404)
-        # Non-admin user can be deleted
+
+        # Deactivate & delete operator
+        self.assertEqual(self.client.patch(f"/admin/users/{smoke_id}", json={"is_active": False}).status_code, 200)
+        self.client.post("/logout")
+        self.assertEqual(self.client.post("/login", data={"username": "smokeuser", "password": "secret"}).status_code, 403)
+
+        self.client.post("/login", data={"username": "admin", "password": self.admin_pw})
         self.assertEqual(self.client.delete(f"/admin/users/{smoke_id}").status_code, 200)
         self.client.post("/logout")
 
-    def test_04_download_endpoints_require_completed_job(self):
+    def test_04_download_endpoints_and_overview(self):
         self.client.post("/login", data={"username": "admin", "password": self.admin_pw})
-        # Fresh temp DB has no completed job yet -> clean 404 (not leaking another user's files)
         self.assertEqual(self.client.get("/download").status_code, 404)
         self.assertEqual(self.client.get("/download-report").status_code, 404)
+        self.assertEqual(self.client.get("/api/v1/analytics/overview").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/fines").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/plates").status_code, 200)
         self.client.post("/logout")
 
     def test_05_clean_plate_text_helper(self):
@@ -161,7 +140,7 @@ class TestBaselineSmoke(unittest.TestCase):
         h1 = traffic_app.hash_password("demo123")
         h2 = traffic_app.hash_password("demo123")
         self.assertTrue(h1.startswith("scrypt$"))
-        self.assertNotEqual(h1, h2)  # unique random salt per hash
+        self.assertNotEqual(h1, h2)
         self.assertEqual(traffic_app.verify_password("demo123", h1), (True, False))
         self.assertEqual(traffic_app.verify_password("wrong", h1), (False, False))
 

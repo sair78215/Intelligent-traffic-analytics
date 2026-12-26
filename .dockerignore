@@ -13,8 +13,14 @@ __pycache__
 *.db-shm
 *.db-wal
 *.sqlite3
+*.log
 artifacts
 tests
+docs
+frontend/node_modules
+frontend/dist
+frontend/*.local
+frontend/tsconfig.tsbuildinfo
 PROJECT_OVERVIEW.md
 UPGRADE_AUDIT.md
 UPGRADE_AUDIT.txt

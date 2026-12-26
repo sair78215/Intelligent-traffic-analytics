@@ -26,6 +26,7 @@ import easyocr
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from ultralytics import YOLO
 from ultralytics.trackers.basetrack import BaseTrack
@@ -184,6 +185,12 @@ print("Loading EasyOCR reader for number plates...")
 ocr_reader = easyocr.Reader(["en"], gpu=False)
 
 print("Loading YOLO model...")
+if not Path(MODEL_PATH).exists() and not MODEL_PATH.lower().endswith(".pt"):
+    logger.warning(
+        "MODEL_PATH '%s' not found; falling back to 'yolov8s.pt'.",
+        MODEL_PATH,
+    )
+    MODEL_PATH = "yolov8s.pt"
 model = YOLO(MODEL_PATH)
 
 anpr_engine = TwoStageANPR(plate_model_path=PLATE_MODEL_PATH, top_k=5)
@@ -319,7 +326,7 @@ def _enforce_same_origin(request: Request) -> None:
 
 
 def require_user(request: Request) -> dict:
-    """FastAPI dependency returning the authenticated user row from DB."""
+    """FastAPI dependency returning the authenticated active user row from DB."""
     token, used_cookie = _extract_auth_token(request)
     if not token:
         raise HTTPException(status_code=401, detail="Authentication required.")
@@ -330,10 +337,12 @@ def require_user(request: Request) -> dict:
         _enforce_same_origin(request)
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT id, username, role FROM users WHERE id = ?", (payload["uid"],))
+        c.execute("SELECT id, username, role, COALESCE(is_active, 1) FROM users WHERE id = ?", (payload["uid"],))
         row = c.fetchone()
     if not row:
         raise HTTPException(status_code=401, detail="Account no longer exists.")
+    if not row[3]:
+        raise HTTPException(status_code=403, detail="Account is deactivated. Contact your administrator.")
     return {"id": row[0], "username": row[1], "role": row[2]}
 
 
@@ -477,6 +486,7 @@ def init_db():
             ("duplicate_count", "INTEGER DEFAULT 0"),
             ("alerts_json", "TEXT DEFAULT '[]'"),
             ("total_fines", "INTEGER DEFAULT 0"),
+            ("job_id", "TEXT"),
         ]
         for col_name, col_def in new_cols:
             try:
@@ -484,7 +494,11 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
-        # Additive migrations for jobs & fines tables
+        # Additive migrations for users, jobs & fines tables
+        try:
+            c.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1")
+        except sqlite3.OperationalError:
+            pass
         try:
             c.execute("ALTER TABLE jobs ADD COLUMN config_json TEXT")
         except sqlite3.OperationalError:
@@ -495,6 +509,7 @@ def init_db():
             ("evidence_dir", "TEXT"),
             ("reviewed_by", "TEXT"),
             ("reviewed_at", "TEXT"),
+            ("remarks", "TEXT DEFAULT ''"),
         ]
         for col_name, col_def in fine_new_cols:
             try:
@@ -504,6 +519,7 @@ def init_db():
 
         # Performance indexes (additive, idempotent)
         c.execute("CREATE INDEX IF NOT EXISTS idx_logs_user_date ON detection_logs(username, created_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_logs_job_id ON detection_logs(job_id)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_fines_plate_status ON fines(plate, status)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_date ON jobs(user_id, created_at)")
 
@@ -1110,14 +1126,14 @@ def run_video_job(
             """
             INSERT INTO detection_logs
             (username, filename, cars, motorcycles, buses, trucks, avg_speed, plates_json,
-             created_at, entries, exits, congestion_level, lighting_mode, duplicate_count, alerts_json, total_fines)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_at, entries, exits, congestion_level, lighting_mode, duplicate_count, alerts_json, total_fines, job_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 username, original_filename, len(counted_ids[2]), total_two_wheelers, len(counted_ids[5]), len(counted_ids[7]),
                 avg_speed_final, json.dumps(vehicle_plates), now_str,
                 crossed_in_total, crossed_out_total, overall_congestion, overall_lighting, len(duplicate_events),
-                json.dumps(alerts), total_fine_amount,
+                json.dumps(alerts), total_fine_amount, job_id,
             ),
         )
         for fn in fines_list:
@@ -1151,15 +1167,50 @@ def run_video_job(
     return summary
 
 
-# --- Routes: Frontend & Auth ---
+# --- Routes: Frontend, Meta & Auth ---
+FRONTEND_DIST = Path("frontend/dist").resolve()
+
+
+def _serve_spa_index():
+    spa_index = FRONTEND_DIST / "index.html"
+    if spa_index.is_file():
+        return FileResponse(str(spa_index), media_type="text/html")
+    with open("index.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(f.read())
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
-    with open("index.html", "r", encoding="utf-8") as f:
-        return f.read()
+    return _serve_spa_index()
+
+
+@app.get("/api/v1/meta")
+def get_app_meta():
+    """Public non-sensitive application metadata for login, upload limits & About page."""
+    return {
+        "app_name": settings.app_name,
+        "brand_name": settings.brand_name,
+        "version": settings.app_version,
+        "allowed_extensions": sorted(ALLOWED_VIDEO_EXTENSIONS),
+        "max_upload_mb": MAX_UPLOAD_MB,
+        "model_name": "YOLOv8s (OpenVINO IR)" if "openvino" in MODEL_PATH.lower() else MODEL_PATH,
+        "tracker_name": "ByteTrack (bytetrack_bikes.yaml)",
+        "ocr_engine": "EasyOCR (CPU)",
+        "anpr_mode": ANPR_MODE,
+        "plate_model_loaded": bool(getattr(anpr_engine, "plate_model", None)),
+        "ffmpeg_available": bool(shutil.which("ffmpeg")),
+        "frame_skip": FRAME_SKIP,
+        "process_width": PROCESS_WIDTH,
+        "public_registration_enabled": settings.allow_public_registration,
+        "default_speed_limit_kmh": OVERSPEED_THRESHOLD,
+        "fine_amounts": {"Car": 1000, "Motorcycle": 1000, "Bicycle": 1000, "Bus": 2000, "Truck": 2000},
+    }
 
 
 @app.post("/register")
 def register(username: str = Form(...), password: str = Form(...), role: str = Form("user")):
+    if not settings.allow_public_registration:
+        raise HTTPException(status_code=403, detail="Public registration is disabled. Contact your system administrator.")
     role_clean = role.lower().strip()
     if role_clean == "admin":
         raise HTTPException(status_code=403, detail="Public registration cannot create admin accounts.")
@@ -1172,7 +1223,7 @@ def register(username: str = Form(...), password: str = Form(...), role: str = F
         with get_db() as conn:
             c = conn.cursor()
             c.execute(
-                "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, 'user', ?)",
+                "INSERT INTO users (username, password_hash, role, is_active, created_at) VALUES (?, ?, 'user', 1, ?)",
                 (clean_user, hash_password(password), datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
             )
             conn.commit()
@@ -1187,16 +1238,18 @@ def login(username: str = Form(...), password: str = Form(...)):
     with get_db() as conn:
         c = conn.cursor()
         c.execute(
-            "SELECT id, username, password_hash, role FROM users WHERE username = ?",
+            "SELECT id, username, password_hash, role, COALESCE(is_active, 1) FROM users WHERE username = ?",
             (clean_user,),
         )
         row = c.fetchone()
         if not row:
             raise HTTPException(status_code=401, detail="Invalid username or password")
-        user_id, uname, stored_hash, role = row
+        user_id, uname, stored_hash, role, is_active = row
         valid, needs_upgrade = verify_password(password, stored_hash)
         if not valid:
             raise HTTPException(status_code=401, detail="Invalid username or password")
+        if not is_active:
+            raise HTTPException(status_code=403, detail="Account is deactivated. Contact your system administrator.")
         if needs_upgrade:
             c.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
             conn.commit()
@@ -1218,17 +1271,94 @@ def get_me(user: dict = Depends(require_user)):
     return user
 
 
-# --- Routes: Admin (Protected) ---
+# --- Routes: Admin User Management & Logs (Protected) ---
+class AdminCreateUserBody(BaseModel):
+    username: str
+    password: str
+    role: str = "user"
+
+
+class AdminUpdateUserBody(BaseModel):
+    is_active: Optional[bool] = None
+    role: Optional[str] = None
+    password: Optional[str] = None
+
+
 @app.get("/admin/users")
 def get_all_users(_admin: dict = Depends(require_admin)):
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT id, username, role, created_at FROM users ORDER BY id ASC")
+        c.execute("""
+            SELECT u.id, u.username, u.role, COALESCE(u.is_active, 1), u.created_at,
+                   (SELECT COUNT(*) FROM jobs j WHERE j.user_id = u.id) +
+                   (SELECT COUNT(*) FROM detection_logs d WHERE d.username = u.username AND NOT EXISTS (
+                       SELECT 1 FROM jobs j2 WHERE j2.username = u.username
+                   ))
+            FROM users u
+            ORDER BY u.id ASC
+        """)
         rows = [
-            {"id": r[0], "serial_no": i + 1, "username": r[1], "role": r[2], "created_at": r[3]}
+            {
+                "id": r[0], "serial_no": i + 1, "username": r[1], "role": r[2],
+                "is_active": bool(r[3]), "created_at": r[4], "total_runs": int(r[5] or 0),
+            }
             for i, r in enumerate(c.fetchall())
         ]
     return {"users": rows}
+
+
+@app.post("/admin/users", status_code=201)
+def admin_create_user(body: AdminCreateUserBody, _admin: dict = Depends(require_admin)):
+    clean_user = (body.username or "").strip()
+    role_clean = (body.role or "user").strip().lower()
+    if role_clean not in ("user", "admin"):
+        raise HTTPException(status_code=400, detail="Role must be 'user' or 'admin'.")
+    if len(clean_user) < 3 or len(body.password or "") < 4:
+        raise HTTPException(status_code=400, detail="Username min 3 chars, password min 4 chars.")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with get_db() as conn:
+            cur = conn.execute(
+                "INSERT INTO users (username, password_hash, role, is_active, created_at) VALUES (?, ?, ?, 1, ?)",
+                (clean_user, hash_password(body.password), role_clean, now_str),
+            )
+            uid = cur.lastrowid
+            conn.commit()
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="Username already exists.")
+    return {"id": uid, "username": clean_user, "role": role_clean, "is_active": True, "created_at": now_str}
+
+
+@app.patch("/admin/users/{user_id}")
+def admin_update_user(user_id: int, body: AdminUpdateUserBody, _admin: dict = Depends(require_admin)):
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute("SELECT id, username, role, COALESCE(is_active, 1) FROM users WHERE id = ?", (user_id,))
+        row = c.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found")
+        uid, uname, cur_role, cur_active = row
+        new_role = cur_role if body.role is None else body.role.strip().lower()
+        if new_role not in ("user", "admin"):
+            raise HTTPException(status_code=400, detail="Role must be 'user' or 'admin'.")
+        new_active = cur_active if body.is_active is None else (1 if body.is_active else 0)
+
+        # Protect against locking out the last active administrator
+        if cur_role == "admin" and cur_active == 1 and (new_role != "admin" or new_active == 0):
+            active_admins = c.execute(
+                "SELECT COUNT(*) FROM users WHERE role = 'admin' AND COALESCE(is_active, 1) = 1"
+            ).fetchone()[0]
+            if active_admins <= 1:
+                raise HTTPException(status_code=400, detail="Cannot deactivate or demote the last active administrator.")
+
+        if body.password is not None:
+            if len(body.password) < 4:
+                raise HTTPException(status_code=400, detail="Password min 4 chars.")
+            c.execute("UPDATE users SET role = ?, is_active = ?, password_hash = ? WHERE id = ?", (new_role, new_active, hash_password(body.password), uid))
+        else:
+            c.execute("UPDATE users SET role = ?, is_active = ? WHERE id = ?", (new_role, new_active, uid))
+        conn.commit()
+    return {"id": uid, "username": uname, "role": new_role, "is_active": bool(new_active)}
 
 
 @app.get("/admin/logs")
@@ -1238,7 +1368,7 @@ def get_all_logs(_admin: dict = Depends(require_admin)):
         c.execute("""
             SELECT id, username, filename, cars, motorcycles, buses, trucks, avg_speed,
                    plates_json, created_at, entries, exits, congestion_level, lighting_mode,
-                   duplicate_count, alerts_json, total_fines
+                   duplicate_count, alerts_json, total_fines, job_id
             FROM detection_logs ORDER BY id DESC
         """)
         rows = [
@@ -1249,7 +1379,7 @@ def get_all_logs(_admin: dict = Depends(require_admin)):
                 "entries": r[10] or 0, "exits": r[11] or 0,
                 "congestion_level": r[12] or "LOW", "lighting_mode": r[13] or "DAY",
                 "duplicate_count": r[14] or 0, "alerts": json.loads(r[15] or "[]"),
-                "total_fines": r[16] or 0,
+                "total_fines": r[16] or 0, "job_id": r[17],
             }
             for r in c.fetchall()
         ]
@@ -1258,6 +1388,144 @@ def get_all_logs(_admin: dict = Depends(require_admin)):
 
 class FineReviewBody(BaseModel):
     status: str
+    remarks: Optional[str] = None
+
+
+def _row_to_fine(r) -> dict:
+    return {
+        "id": r[0], "username": r[1], "filename": r[2], "track_id": r[3],
+        "vehicle_type": r[4], "plate": r[5], "speed_kmh": r[6],
+        "speed_limit": r[7], "fine_amount": r[8], "status": r[9], "created_at": r[10],
+        "job_id": r[11], "plate_confidence": r[12] or 0.0,
+        "has_evidence": bool(r[13]), "reviewed_by": r[14], "reviewed_at": r[15],
+        "remarks": r[16] or "",
+    }
+
+
+@app.get("/api/v1/fines")
+def list_user_fines(user: dict = Depends(require_user)):
+    """Return caller-scoped fines (all fines for admin)."""
+    with get_db() as conn:
+        c = conn.cursor()
+        if user["role"] == "admin":
+            c.execute("""
+                SELECT id, username, filename, track_id, vehicle_type, plate,
+                       speed_kmh, speed_limit, fine_amount, status, created_at,
+                       job_id, plate_confidence, evidence_dir, reviewed_by, reviewed_at, COALESCE(remarks, '')
+                FROM fines ORDER BY id DESC
+            """)
+        else:
+            c.execute("""
+                SELECT id, username, filename, track_id, vehicle_type, plate,
+                       speed_kmh, speed_limit, fine_amount, status, created_at,
+                       job_id, plate_confidence, evidence_dir, reviewed_by, reviewed_at, COALESCE(remarks, '')
+                FROM fines WHERE username = ? ORDER BY id DESC
+            """, (user["username"],))
+        rows = [_row_to_fine(r) for r in c.fetchall()]
+    return {"fines": rows}
+
+
+@app.get("/api/v1/plates")
+def list_recognized_plates(user: dict = Depends(require_user)):
+    """Return recognized license plates from completed jobs/logs (caller-scoped)."""
+    items = []
+    with get_db() as conn:
+        c = conn.cursor()
+        if user["role"] == "admin":
+            c.execute("SELECT id, username, filename, plates_json, created_at FROM detection_logs ORDER BY id DESC")
+        else:
+            c.execute("SELECT id, username, filename, plates_json, created_at FROM detection_logs WHERE username = ? ORDER BY id DESC", (user["username"],))
+        for log_id, uname, fname, plates_json, created_at in c.fetchall():
+            plates = json.loads(plates_json or "{}")
+            for tid, plate in plates.items():
+                items.append({
+                    "log_id": log_id,
+                    "username": uname,
+                    "filename": fname,
+                    "track_id": tid,
+                    "plate": plate,
+                    "created_at": created_at,
+                })
+    return {"plates": items}
+
+
+@app.get("/api/v1/logs")
+def list_user_logs(user: dict = Depends(require_user)):
+    """Return caller-scoped historical detection_logs (all logs for admin)."""
+    with get_db() as conn:
+        c = conn.cursor()
+        if user["role"] == "admin":
+            c.execute("""
+                SELECT id, username, filename, cars, motorcycles, buses, trucks, avg_speed,
+                       plates_json, created_at, entries, exits, congestion_level, lighting_mode,
+                       duplicate_count, alerts_json, total_fines, job_id
+                FROM detection_logs ORDER BY id DESC
+            """)
+        else:
+            c.execute("""
+                SELECT id, username, filename, cars, motorcycles, buses, trucks, avg_speed,
+                       plates_json, created_at, entries, exits, congestion_level, lighting_mode,
+                       duplicate_count, alerts_json, total_fines, job_id
+                FROM detection_logs WHERE username = ? ORDER BY id DESC
+            """, (user["username"],))
+        rows = [
+            {
+                "id": r[0], "username": r[1], "filename": r[2], "cars": r[3],
+                "motorcycles": r[4], "buses": r[5], "trucks": r[6], "avg_speed": r[7],
+                "plates": json.loads(r[8] or "{}"), "created_at": r[9],
+                "entries": r[10] or 0, "exits": r[11] or 0,
+                "congestion_level": r[12] or "LOW", "lighting_mode": r[13] or "DAY",
+                "duplicate_count": r[14] or 0, "alerts": json.loads(r[15] or "[]"),
+                "total_fines": r[16] or 0, "job_id": r[17],
+            }
+            for r in c.fetchall()
+        ]
+    return {"logs": rows}
+
+
+@app.delete("/api/v1/logs/{log_id}")
+def delete_log(log_id: int, user: dict = Depends(require_user)):
+    """Delete a stored detection_logs record along with any matching fines, job, and artifacts."""
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute(
+            "SELECT id, username, filename, created_at, job_id FROM detection_logs WHERE id = ?",
+            (log_id,),
+        )
+        row = c.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Analysis record not found")
+        _, log_user, log_filename, log_created_at, linked_job_id = row
+        if user["role"] != "admin" and log_user != user["username"]:
+            raise HTTPException(status_code=403, detail="Access denied.")
+
+        c.execute("DELETE FROM detection_logs WHERE id = ?", (log_id,))
+        if linked_job_id:
+            c.execute(
+                """
+                DELETE FROM fines
+                WHERE job_id = ?
+                   OR ((job_id IS NULL OR job_id = '') AND username = ? AND filename = ? AND created_at = ?)
+                """,
+                (linked_job_id, log_user, log_filename, log_created_at),
+            )
+            c.execute("DELETE FROM jobs WHERE id = ?", (linked_job_id,))
+        else:
+            c.execute(
+                """
+                DELETE FROM fines
+                WHERE (job_id IS NULL OR job_id = '') AND username = ? AND filename = ? AND created_at = ?
+                """,
+                (log_user, log_filename, log_created_at),
+            )
+        conn.commit()
+    if linked_job_id:
+        safe_delete_job_dir(linked_job_id)
+    return {
+        "message": "Analysis record and all associated analytics deleted.",
+        "log_id": log_id,
+        "deleted_job_id": linked_job_id,
+    }
 
 
 @app.get("/admin/fines")
@@ -1267,19 +1535,10 @@ def get_all_fines(_admin: dict = Depends(require_admin)):
         c.execute("""
             SELECT id, username, filename, track_id, vehicle_type, plate,
                    speed_kmh, speed_limit, fine_amount, status, created_at,
-                   job_id, plate_confidence, evidence_dir, reviewed_by, reviewed_at
+                   job_id, plate_confidence, evidence_dir, reviewed_by, reviewed_at, COALESCE(remarks, '')
             FROM fines ORDER BY id DESC
         """)
-        rows = [
-            {
-                "id": r[0], "username": r[1], "filename": r[2], "track_id": r[3],
-                "vehicle_type": r[4], "plate": r[5], "speed_kmh": r[6],
-                "speed_limit": r[7], "fine_amount": r[8], "status": r[9], "created_at": r[10],
-                "job_id": r[11], "plate_confidence": r[12] or 0.0,
-                "has_evidence": bool(r[13]), "reviewed_by": r[14], "reviewed_at": r[15],
-            }
-            for r in c.fetchall()
-        ]
+        rows = [_row_to_fine(r) for r in c.fetchall()]
     return {"fines": rows}
 
 
@@ -1291,7 +1550,7 @@ def review_fine(fine_id: int, body: FineReviewBody, admin: dict = Depends(requir
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with get_db() as conn:
         c = conn.cursor()
-        c.execute("SELECT id, status FROM fines WHERE id = ?", (fine_id,))
+        c.execute("SELECT id, status, COALESCE(remarks, '') FROM fines WHERE id = ?", (fine_id,))
         row = c.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Fine not found")
@@ -1302,12 +1561,19 @@ def review_fine(fine_id: int, body: FineReviewBody, admin: dict = Depends(requir
                 status_code=400,
                 detail=f"Cannot transition fine from {current_status} to {target_status}.",
             )
+        new_remarks = row[2] if body.remarks is None else body.remarks.strip()[:500]
         c.execute(
-            "UPDATE fines SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?",
-            (target_status, admin["username"], now_str, fine_id),
+            "UPDATE fines SET status = ?, reviewed_by = ?, reviewed_at = ?, remarks = ? WHERE id = ?",
+            (target_status, admin["username"], now_str, new_remarks, fine_id),
         )
         conn.commit()
-    return {"id": fine_id, "status": target_status, "reviewed_by": admin["username"], "reviewed_at": now_str}
+    return {
+        "id": fine_id,
+        "status": target_status,
+        "remarks": new_remarks,
+        "reviewed_by": admin["username"],
+        "reviewed_at": now_str,
+    }
 
 
 @app.get("/api/v1/fines/{fine_id}/evidence/{asset}")
@@ -1505,22 +1771,242 @@ def list_jobs(user: dict = Depends(require_user)):
         c = conn.cursor()
         if user["role"] == "admin":
             c.execute(
-                "SELECT id, username, original_filename, status, progress, stage, error_message, created_at, completed_at FROM jobs ORDER BY created_at DESC LIMIT 100"
+                "SELECT id, username, original_filename, status, progress, stage, error_message, summary_json, created_at, completed_at FROM jobs ORDER BY created_at DESC LIMIT 200"
             )
         else:
             c.execute(
-                "SELECT id, username, original_filename, status, progress, stage, error_message, created_at, completed_at FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
+                "SELECT id, username, original_filename, status, progress, stage, error_message, summary_json, created_at, completed_at FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 200",
                 (user["id"],),
             )
-        rows = [
-            {
+        rows = []
+        for r in c.fetchall():
+            summary = json.loads(r[7]) if r[7] else None
+            rows.append({
                 "job_id": r[0], "username": r[1], "original_filename": r[2],
                 "status": r[3], "progress": r[4] or 0, "stage": r[5] or "",
-                "error_message": r[6], "created_at": r[7], "completed_at": r[8],
-            }
-            for r in c.fetchall()
-        ]
+                "error_message": r[6], "summary": summary,
+                "created_at": r[8], "completed_at": r[9],
+            })
     return {"jobs": rows}
+
+
+@app.get("/api/v1/jobs/{job_id}/input-video")
+def get_job_input_video(job_id: str, user: dict = Depends(require_user)):
+    job = _get_authorized_job(job_id, user)
+    in_path = Path(job["input_path"]) if job["input_path"] else None
+    if not in_path or not in_path.exists() or not _is_within_artifacts(in_path):
+        raise HTTPException(status_code=404, detail="Original video not available.")
+    return FileResponse(str(in_path), media_type="video/mp4")
+
+
+@app.get("/api/v1/jobs/{job_id}/thumbnail")
+def get_job_thumbnail(job_id: str, user: dict = Depends(require_user)):
+    job = _get_authorized_job(job_id, user)
+    job_dir = ARTIFACTS_DIR / job_id
+    thumb_path = job_dir / "thumbnail.jpg"
+    if not thumb_path.exists():
+        candidate = Path(job["output_path"]) if job["status"] == "COMPLETED" and job["output_path"] else None
+        if not candidate or not candidate.exists():
+            candidate = Path(job["input_path"]) if job["input_path"] else None
+        if not candidate or not candidate.exists() or not _is_within_artifacts(candidate):
+            raise HTTPException(status_code=404, detail="Thumbnail unavailable.")
+        cap = cv2.VideoCapture(str(candidate))
+        try:
+            total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+            if total > 10:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, min(20, total // 4))
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                raise HTTPException(status_code=404, detail="Could not extract thumbnail.")
+            h, w = frame.shape[:2]
+            scale = min(1.0, 480.0 / max(w, 1))
+            if scale < 1.0:
+                frame = cv2.resize(frame, (int(w * scale), int(h * scale)))
+            thumb_path.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(thumb_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 82])
+        finally:
+            cap.release()
+    if not _is_within_artifacts(thumb_path):
+        raise HTTPException(status_code=404, detail="Thumbnail unavailable.")
+    return FileResponse(str(thumb_path), media_type="image/jpeg")
+
+
+@app.delete("/api/v1/jobs/{job_id}")
+def delete_job(job_id: str, user: dict = Depends(require_user)):
+    job = _get_authorized_job(job_id, user)
+    match_ts = [ts for ts in (job.get("completed_at"), job.get("created_at")) if ts]
+    if not match_ts:
+        match_ts = [""]
+    placeholders = ",".join("?" for _ in match_ts)
+    with get_db() as conn:
+        c = conn.cursor()
+        c.execute(
+            f"""
+            DELETE FROM fines
+            WHERE job_id = ?
+               OR ((job_id IS NULL OR job_id = '') AND username = ? AND filename = ? AND created_at IN ({placeholders}))
+            """,
+            (job_id, job["username"], job["original_filename"], *match_ts),
+        )
+        c.execute(
+            f"""
+            DELETE FROM detection_logs
+            WHERE job_id = ?
+               OR ((job_id IS NULL OR job_id = '') AND username = ? AND filename = ? AND created_at IN ({placeholders}))
+            """,
+            (job_id, job["username"], job["original_filename"], *match_ts),
+        )
+        deleted_logs = c.rowcount
+        c.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        conn.commit()
+    safe_delete_job_dir(job_id)
+    return {
+        "message": "Analysis job and all associated analytics deleted.",
+        "job_id": job_id,
+        "deleted_logs": deleted_logs,
+    }
+
+
+@app.get("/api/v1/analytics/overview")
+def get_analytics_overview(user: dict = Depends(require_user)):
+    """Real, caller-scoped analytics overview computed from SQLite (zero fabricated stats)."""
+    is_admin = user["role"] == "admin"
+    with get_db() as conn:
+        c = conn.cursor()
+        if is_admin:
+            c.execute("""
+                SELECT id, username, filename, cars, motorcycles, buses, trucks, avg_speed,
+                       entries, exits, congestion_level, lighting_mode, plates_json, alerts_json, total_fines, created_at
+                FROM detection_logs ORDER BY id DESC
+            """)
+        else:
+            c.execute("""
+                SELECT id, username, filename, cars, motorcycles, buses, trucks, avg_speed,
+                       entries, exits, congestion_level, lighting_mode, plates_json, alerts_json, total_fines, created_at
+                FROM detection_logs WHERE username = ? ORDER BY id DESC
+            """, (user["username"],))
+        logs = c.fetchall()
+
+        if is_admin:
+            pending_reviews = c.execute("SELECT COUNT(*) FROM fines WHERE status = 'PENDING_REVIEW'").fetchone()[0]
+            total_fines_rows = c.execute("SELECT COUNT(*) FROM fines").fetchone()[0]
+            active_operators = c.execute("SELECT COUNT(*) FROM users WHERE role = 'user' AND COALESCE(is_active, 1) = 1").fetchone()[0]
+            failed_jobs = c.execute("SELECT COUNT(*) FROM jobs WHERE status = 'FAILED'").fetchone()[0]
+        else:
+            pending_reviews = c.execute("SELECT COUNT(*) FROM fines WHERE username = ? AND status = 'PENDING_REVIEW'", (user["username"],)).fetchone()[0]
+            total_fines_rows = c.execute("SELECT COUNT(*) FROM fines WHERE username = ?", (user["username"],)).fetchone()[0]
+            active_operators = None
+            failed_jobs = c.execute("SELECT COUNT(*) FROM jobs WHERE user_id = ? AND status = 'FAILED'", (user["id"],)).fetchone()[0]
+
+    cars = sum(r[3] or 0 for r in logs)
+    motorcycles = sum(r[4] or 0 for r in logs)
+    buses = sum(r[5] or 0 for r in logs)
+    trucks = sum(r[6] or 0 for r in logs)
+    total_vehicles = cars + motorcycles + buses + trucks
+    total_entries = sum(r[8] or 0 for r in logs)
+    total_exits = sum(r[9] or 0 for r in logs)
+    avg_speed = round(sum(r[7] or 0.0 for r in logs) / len(logs), 1) if logs else None
+
+    congestion_dist = {"LOW": 0, "MODERATE": 0, "HIGH": 0}
+    alert_type_counts = {}
+    recent_alerts = []
+    history_series = []
+    total_plates = 0
+
+    for r in logs:
+        cong = (r[10] or "LOW").upper()
+        congestion_dist[cong] = congestion_dist.get(cong, 0) + 1
+        plates = json.loads(r[12] or "{}")
+        total_plates += len(plates)
+        alerts = json.loads(r[13] or "[]")
+        for a in alerts:
+            atype = a.get("type", "OTHER")
+            alert_type_counts[atype] = alert_type_counts.get(atype, 0) + 1
+            if len(recent_alerts) < 12:
+                recent_alerts.append({
+                    "log_id": r[0],
+                    "filename": r[2],
+                    "type": atype,
+                    "severity": a.get("severity", "WARNING"),
+                    "message": a.get("message", ""),
+                    "created_at": r[15],
+                })
+        history_series.append({
+            "label": (r[15] or "")[:16],
+            "filename": r[2],
+            "vehicles": (r[3] or 0) + (r[4] or 0) + (r[5] or 0) + (r[6] or 0),
+            "avg_speed": r[7] or 0.0,
+            "entries": r[8] or 0,
+            "exits": r[9] or 0,
+            "alerts": len(alerts),
+        })
+    history_series.reverse()
+
+    return {
+        "total_analyses": len(logs),
+        "total_vehicles": total_vehicles,
+        "avg_speed_kmh": avg_speed,
+        "total_entries": total_entries,
+        "total_exits": total_exits,
+        "total_plates": total_plates,
+        "total_alerts": sum(alert_type_counts.values()),
+        "total_fines_records": total_fines_rows,
+        "total_fine_amount": sum(r[14] or 0 for r in logs),
+        "pending_reviews": pending_reviews,
+        "active_operators": active_operators,
+        "failed_jobs": failed_jobs,
+        "vehicle_distribution": {
+            "Car": cars,
+            "Motorcycle": motorcycles,
+            "Bus": buses,
+            "Truck": trucks,
+        },
+        "congestion_distribution": congestion_dist,
+        "alert_categories": alert_type_counts,
+        "recent_alerts": recent_alerts,
+        "history_series": history_series,
+    }
+
+
+@app.get("/admin/system-health")
+def get_admin_system_health(_admin: dict = Depends(require_admin)):
+    """Genuine live telemetry for the Admin System Health screen."""
+    db_ok = False
+    job_counts = {"QUEUED": 0, "RUNNING": 0, "COMPLETED": 0, "FAILED": 0}
+    try:
+        with get_db() as conn:
+            conn.execute("SELECT 1").fetchone()
+            for status_val, cnt in conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall():
+                job_counts[status_val] = int(cnt)
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    storage_bytes = 0
+    if ARTIFACTS_DIR.exists():
+        for root, _, files in os.walk(ARTIFACTS_DIR):
+            for fname in files:
+                try:
+                    storage_bytes += os.path.getsize(os.path.join(root, fname))
+                except OSError:
+                    pass
+
+    with METRICS_LOCK:
+        snap = dict(METRICS)
+
+    return {
+        "api_status": "ok",
+        "db_status": "ok" if db_ok else "error",
+        "yolo_loaded": model is not None,
+        "ocr_loaded": ocr_reader is not None,
+        "plate_model_loaded": bool(getattr(anpr_engine, "plate_model", None)),
+        "ffmpeg_available": bool(shutil.which("ffmpeg")),
+        "jobs": job_counts,
+        "artifacts_storage_bytes": storage_bytes,
+        "http_requests_total": int(snap["http_requests_total"]),
+        "last_job_fps": float(snap["last_job_fps"]),
+        "version": settings.app_version,
+    }
 
 
 @app.get("/api/v1/jobs/{job_id}")
@@ -1671,3 +2157,23 @@ def metrics(_admin: dict = Depends(require_admin)):
         f"traffic_last_job_fps {float(snap['last_job_fps']):.2f}",
     ]
     return Response("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
+
+# --- SPA Static Serving (serves built React app from frontend/dist when available) ---
+if (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend-assets")
+
+
+@app.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
+def spa_fallback(full_path: str):
+    if full_path.startswith(("api/", "admin/", "docs", "redoc", "openapi.json", "health", "ready", "metrics")):
+        raise HTTPException(status_code=404, detail="Not found")
+    candidate = (FRONTEND_DIST / full_path).resolve()
+    if FRONTEND_DIST.is_dir():
+        try:
+            candidate.relative_to(FRONTEND_DIST)
+            if candidate.is_file():
+                return FileResponse(str(candidate))
+        except ValueError:
+            pass
+    return _serve_spa_index()

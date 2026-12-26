@@ -27,11 +27,13 @@ def _load_dotenv_file(env_path: Path = Path(".env")) -> None:
 
 class Settings(BaseModel):
     app_name: str = "Intelligent Traffic Analytics System"
+    brand_name: str = "TrafficLens AI"
     app_version: str = "2.0.0"
 
     # Security & sessions
     app_secret_key: Optional[str] = None
     initial_admin_password: Optional[str] = None
+    allow_public_registration: bool = False
     cookie_secure: bool = False
     session_ttl_seconds: int = Field(default=24 * 3600, gt=60)
 
@@ -68,8 +70,11 @@ def load_settings(load_env_file: bool = True) -> Settings:
             db_path = "users.db"
 
     return Settings(
+        app_name=os.getenv("APP_NAME", "Intelligent Traffic Analytics System"),
+        brand_name=os.getenv("BRAND_NAME", "TrafficLens AI"),
         app_secret_key=os.getenv("APP_SECRET_KEY") or None,
         initial_admin_password=os.getenv("INITIAL_ADMIN_PASSWORD") or None,
+        allow_public_registration=os.getenv("ALLOW_PUBLIC_REGISTRATION", "false").lower() == "true",
         cookie_secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
         session_ttl_seconds=int(os.getenv("SESSION_TTL_SECONDS", str(24 * 3600))),
         database_url=db_url,
